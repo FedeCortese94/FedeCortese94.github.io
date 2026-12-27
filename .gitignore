@@ -1,0 +1,8 @@
+node_modules/
+server.mjs
+local.mjs
+datos/
+*.sqlite
+*.sqlite-shm
+*.sqlite-wal
+juliapp-copia-pc.json

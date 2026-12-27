@@ -1,0 +1,325 @@
+import { predict } from './sleep.mjs';
+import * as storage from './storage.mjs';
+
+const root=document.querySelector('#root');
+const modal=document.querySelector('#modal');
+const content=document.querySelector('#modal-content');
+const tabs=document.querySelector('#tabs');
+const settings=document.querySelector('#settings');
+const toast=document.querySelector('#toast');
+let state={profile:null,items:[]};
+let busy=false;
+let section='';
+let gallery='month';
+let selected=dayKey(new Date());
+let cal=new Date(selected+'T12:00');
+let toastTimer;
+let pendingImport=null;
+const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
+const fmt=(value,options)=>new Intl.DateTimeFormat('es-ES',options).format(new Date(value));
+const clock=value=>fmt(value,{hour:'2-digit',minute:'2-digit'});
+const datetime=value=>fmt(value,{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+const niceDay=value=>fmt(value+'T12:00',{day:'numeric',month:'long',year:'numeric'});
+const nowInput=(value=Date.now())=>dayKey(new Date(value))+'T'+clock(value);
+const grams=value=>new Intl.NumberFormat('es-ES').format(value)+' g';
+const typeName=type=>type==='night'?'Sueño nocturno':'Siesta';
+const button=(label,action,style='ghost',value)=>'<button type="button" class="'+style+'" data-action="'+action+'"'+(value===undefined?'':' data-value="'+esc(value)+'"')+'>'+label+'</button>';
+const find=id=>state.items.find(i=>i.id===id);
+const list=kind=>state.items.filter(i=>i.kind===kind);
+const duration=ms=>{
+  const minutes=Math.floor(ms/60000);
+  if (minutes<1) return 'menos de 1 min';
+  return minutes<60?minutes+' min':Math.floor(minutes/60)+' h '+(minutes%60?minutes%60+' min':'');
+};
+function dayKey(date) {
+  return [date.getFullYear(),String(date.getMonth()+1).padStart(2,'0'),String(date.getDate()).padStart(2,'0')].join('-');
+}
+function notify(text) {
+  toast.textContent=text;
+  toast.hidden=false;
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>toast.hidden=true,3200);
+}
+async function change(data) {
+  state=storage.commit(state,data);
+  await storage.save(state);
+  render();
+  notify('Guardado en el diario');
+}
+function render() {
+  if (!state) return;
+  section=['fotos','calendario'].includes(location.hash.slice(1))?location.hash.slice(1):'sueno';
+  settings.hidden=false;
+  tabs.hidden=!state.profile;
+  for (const link of tabs.querySelectorAll('a')) {
+    if (link.hash==='#'+section) link.setAttribute('aria-current','page');
+    else link.removeAttribute('aria-current');
+  }
+  if (!state.profile) {
+    root.innerHTML='<section class="card login"><h1>Creemos su perfil</h1><p>La fecha de nacimiento ayuda a estimar las primeras siestas.</p><div class="actions">'+button('Configurar perfil','profile','primary')+'</div></section>';
+    return;
+  }
+  if (section==='fotos') renderPhotos();
+  else if (section==='calendario') renderCalendar();
+  else renderSleep();
+}
+function renderSleep() {
+  const name=esc(state.profile.name);
+  const recent=[...list('sleep'),...list('wake')].sort((a,b)=>(b.start??b.time)-(a.start??a.time)).slice(0,12);
+  root.innerHTML='<div class="intro"><p class="eyebrow">'+fmt(Date.now(),{weekday:'long',day:'numeric',month:'long'})+'</p><h1>El sueño de '+name+'</h1></div><section class="hero card" id="forecast"></section>'
+   +'<section class="card"><div class="spread"><h2>Registrar sueño</h2>'+button('Añadir manualmente','manual')+'</div><div class="actions" id="sleep-actions"></div></section>'
+   +'<section class="card"><h2>Historial reciente</h2>'+ (recent.length?recent.map(i=>i.kind==='wake'
+    ?'<div class="row"><div><h3>Despertó</h3><p>'+datetime(i.time)+'</p></div>'+button('Eliminar','delete','ghost',i.id)+'</div>'
+    :'<div class="row"><div><h3>'+typeName(i.type)+'</h3><p>'+datetime(i.start)+' · '+(i.end?duration(i.end-i.start):'En curso')+'</p></div>'+button('Editar','manual','ghost',i.id)+'</div>').join('')
+    :'<p class="empty">Todavía no hay registros de sueño.</p>')+'</section>';
+  const active=list('sleep').find(s=>s.end===null);
+  root.querySelector('#sleep-actions').innerHTML=active?button('Ya despertó','stop','primary',active.id):
+    button('Iniciar siesta','start','primary','nap')+button('Iniciar noche','start','blue','night')+button('Despertó ahora','wake');
+  updateForecast();
+}
+function updateForecast() {
+  const forecast=root.querySelector('#forecast');
+  if (!forecast || !state?.profile) return;
+  const active=list('sleep').find(s=>s.end===null);
+  const estimate=predict(state.profile,state.items);
+  const heading=active?'Despertar estimado':estimate?.type==='night'?'Próximo sueño nocturno':'Próxima siesta';
+  let caption='Registra un despertar para empezar.';
+  let detail='';
+  if (estimate?.target) {
+    const remain=estimate.target-Date.now();
+    const dateSuffix=dayKey(new Date(estimate.target))!==dayKey(new Date())?' · '+fmt(estimate.target,{day:'numeric',month:'short'}):'';
+    caption='Ventana orientativa · '+clock(estimate.low)+'–'+clock(estimate.high)+dateSuffix;
+    detail=remain>0?'En '+duration(remain):remain>=-60000?'Ahora':'Hace '+duration(-remain);
+    if (estimate.samples) detail+=' · '+estimate.samples+' registros similares';
+  } else if(active) {
+    caption='Registra alguna noche completa para estimar la hora de despertar.';
+  }
+  const elapsed=active?'<p>'+typeName(active.type)+' en curso · '+duration(Date.now()-active.start)+'</p>':'';
+  forecast.innerHTML='<p class="eyebrow">'+heading+'</p><div class="time">'+(estimate?.target?clock(estimate.target):'—:—')+'</div><p>'+caption+'</p>'+(detail?'<p>'+detail+'</p>':'')+elapsed;
+}
+const photoUrl=entry=>'data:image/jpeg;base64,'+entry.photo;
+function renderPhotos() {
+  const photos=list('month');
+  const memories=list('memory').sort((a,b)=>b.date.localeCompare(a.date));
+  const tile=(entry,title,sub,action,value)=>'<button type="button" class="tile" data-action="'+action+'" data-value="'+value+'">'+
+    (entry?'<img loading="lazy" src="'+photoUrl(entry)+'" alt="">':'<span class="placeholder" aria-hidden="true">✦</span>')+'<strong>'+esc(title)+'</strong><small>'+esc(sub)+'</small></button>';
+  root.innerHTML='<div class="intro"><h1>Álbum de '+esc(state.profile.name)+'</h1><p>Fotos del primer año y recuerdos de cualquier día.</p></div>'+
+   '<div class="switch" aria-label="Tipo de fotos"><button data-action="gallery" data-value="month" aria-pressed="'+(gallery==='month')+'">Foto del mes</button><button data-action="gallery" data-value="memory" aria-pressed="'+(gallery==='memory')+'">Recuerdos</button></div>'+
+   (gallery==='month'?'<section class="card"><div class="spread"><h2>Foto del mes</h2><p>'+photos.length+' de 12 fotos</p></div><div class="grid">'+
+      Array.from({length:12},(_,i)=>{
+        const month=i+1;
+        const entry=photos.find(p=>p.month===month);
+        return tile(entry,month===12?'Primer año':'Mes '+month,entry?niceDay(entry.date):'Añadir foto','month',month);
+      }).join('')+'</div></section>':
+    '<section class="card"><div class="spread"><h2>Recuerdos</h2>'+button('Nuevo recuerdo','memory','primary')+'</div>'+
+    (memories.length?'<div class="grid">'+memories.map(i=>tile(i,i.title,niceDay(i.date),'memory',i.id)).join('')+'</div>':'<p class="empty">Añade una foto de cualquier momento que quieras recordar.</p>')+'</section>');
+}
+function renderCalendar() {
+  const y=cal.getFullYear();
+  const m=cal.getMonth();
+  const offset=(new Date(y,m,1).getDay()+6)%7;
+  const length=new Date(y,m+1,0).getDate();
+  const events=list('event').sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+  const weights=list('weight').sort((a,b)=>b.date.localeCompare(a.date));
+  const today=dayKey(new Date());
+  const current=events.filter(i=>i.date===selected);
+  const upcoming=events.filter(i=>i.date>=today && i.date!==selected).slice(0,6);
+  const weightRow=i=>'<div class="row"><div><h3>'+grams(i.grams)+'</h3><p>'+niceDay(i.date)+'</p>'+(i.note?'<p>'+esc(i.note)+'</p>':'')+'</div>'+button('Editar peso','weight','ghost',i.id)+'</div>';
+  const row=i=>'<div class="row"><div><h3>'+esc(i.title)+'</h3><p>'+niceDay(i.date)+(i.time?' · '+i.time:'')+'</p>'+(i.note?'<p>'+esc(i.note)+'</p>':'')+'</div>'+button('Editar','event','ghost',i.id)+'</div>';
+  root.innerHTML='<div class="intro spread"><div><h1>Calendario</h1><p>Citas y planes en familia.</p></div>'+button('Nueva cita','event','primary')+'</div><section class="card"><div class="spread"><h2>'+fmt(cal,{month:'long',year:'numeric'})+'</h2><div>'+button('‹','step','ghost',-1)+' '+button('Hoy','today')+' '+button('›','step','ghost',1)+'</div></div><div class="calendar">'+
+    ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'].map(d=>'<small>'+d+'</small>').join('')+'<span></span>'.repeat(offset)+
+    Array.from({length},(_,i)=>{
+      const date=dayKey(new Date(y,m,i+1));
+      return '<button type="button" data-action="day" data-value="'+date+'" aria-label="'+niceDay(date)+'" aria-pressed="'+(date===selected)+'" class="'+((events.some(e=>e.date===date)||weights.some(w=>w.date===date))?'has ':'')+(date===today?'today':'')+'">'+(i+1)+'</button>';
+    }).join('')+'</div></section><section class="card"><h2>'+niceDay(selected)+'</h2>'+(current.length?current.map(row).join(''):'<p class="empty">Sin citas para este día.</p>')+'</section>'+
+    (upcoming.length?'<section class="card"><h2>Próximas citas</h2>'+upcoming.map(row).join('')+'</section>':'')+
+    '<section class="card"><div class="spread"><h2>Historial de peso</h2>'+button('Registrar peso','weight','blue')+'</div>'+
+    (weights.length?weights.map(weightRow).join(''):'<p class="empty">Todavía no hay pesajes registrados.</p>')+
+    (state.profile.birthWeight?'<div class="row"><div><h3>'+grams(state.profile.birthWeight)+'</h3><p>Peso al nacer · '+niceDay(state.profile.birth)+'</p></div></div>':'')+'</section>';
+}
+function open(title,html,save,remove,extra='') {
+  content.innerHTML='<div class="spread"><h2 id="modal-title">'+title+'</h2>'+button('Cerrar','close')+'</div>'+
+    (save?'<form>'+html+'<p class="error" hidden></p><div class="actions"><button class="primary">Guardar</button>'+(remove?button('Eliminar','delete','danger',remove):'')+'</div></form>':html)+extra;
+  modal.setAttribute('aria-labelledby','modal-title');
+  if (!modal.open) modal.showModal();
+  if (!save) return;
+  content.querySelector('form').onsubmit=async e=>{
+    e.preventDefault();
+    const form=e.currentTarget;
+    const data=new FormData(form);
+    await run(async()=>{await change(await save(data));modal.close();},form);
+  };
+}
+const field=(label,name,type,value='',extras='')=>'<label>'+label+'<input type="'+type+'" name="'+name+'" value="'+esc(value)+'" '+extras+'></label>';
+const note=value=>'<label>Notas<textarea name="note" maxlength="500" rows="2">'+esc(value)+'</textarea></label>';
+const preview=entry=>'<img class="preview" src="'+photoUrl(entry)+'" alt="'+esc(entry.title||'Foto del mes')+'">';
+async function jpeg(file) {
+  if (!file?.size) throw new Error('Selecciona una foto.');
+  const url=URL.createObjectURL(file);
+  try {
+    const img=new Image();
+    img.src=url;
+    try {await img.decode();} catch {throw new Error('Usa un formato de imagen compatible con el navegador, como JPEG o PNG.');}
+    const scale=Math.min(1,1600/Math.max(img.naturalWidth,img.naturalHeight));
+    const canvas=document.createElement('canvas');
+    canvas.width=Math.max(1,Math.round(img.naturalWidth*scale));
+    canvas.height=Math.max(1,Math.round(img.naturalHeight*scale));
+    const ctx=canvas.getContext('2d',{alpha:false});
+    ctx.fillStyle='#fff';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(img,0,0,canvas.width,canvas.height);
+    return canvas.toDataURL('image/jpeg',.84).split(',')[1];
+  } finally {URL.revokeObjectURL(url);}
+}
+function photoForm(action,entry,month) {
+  const title=action==='month'?(month===12?'Primer año':'Foto del mes '+month):(entry?'Editar recuerdo':'Nuevo recuerdo');
+  const fileRequired=entry?'':'required';
+  const fileLabel=entry?'Reemplazar foto (opcional)':'Foto';
+  open(title,(entry?preview(entry):'')+(action==='memory'?field('Título','title','text',entry?.title||'','required maxlength="120" placeholder="Dijo su primera palabra"'):'')+
+    field('Fecha de la foto','date','date',entry?.date||dayKey(new Date()),'required')+note(entry?.note)+
+    '<label>'+fileLabel+'<input type="file" name="image" accept="image/*" '+fileRequired+'></label>',
+    async data=>{
+      const file=data.get('image');
+      const photo=file?.size?await jpeg(file):undefined;
+      return {action,id:action==='memory'?entry?.id:undefined,month,title:data.get('title'),date:data.get('date'),note:data.get('note'),photo};
+    },entry?.id);
+}
+function exportBackup() {
+  const payload=JSON.stringify({app:'juliapp',version:1,exportedAt:new Date().toISOString(),profile:state.profile,items:state.items});
+  const blob=new Blob([payload],{type:'application/json'});
+  const url=URL.createObjectURL(blob);
+  const a=document.createElement('a');
+  a.href=url;
+  a.download='juliapp-copia-'+dayKey(new Date())+'.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),2000);
+  notify('Copia de seguridad descargada');
+}
+async function handleImportFile(e) {
+  const file=e.target.files[0];
+  e.target.value='';
+  if (!file) return;
+  try {
+    const parsed=JSON.parse(await file.text());
+    if (!storage.validBackup(parsed)) throw new Error('El archivo no es una copia de seguridad válida de JULIAPP.');
+    const info=storage.summarize(parsed);
+    pendingImport=parsed;
+    open('Restaurar copia de seguridad',
+      '<p>Este archivo contiene el perfil de <strong>'+esc(info.profile||'sin definir')+'</strong>, con '+
+      info.sleep+' registros de sueño, '+info.wake+' despertares, '+info.weight+' pesajes, '+
+      info.event+' citas, '+info.memory+' recuerdos y '+info.month+' fotos del mes.</p>'+
+      '<p><strong>Esto reemplazará todo el diario guardado en este iPhone.</strong> Esta acción no se puede deshacer.</p>'+
+      '<div class="actions">'+button('Reemplazar y restaurar','confirm-import','danger')+button('Cancelar','close')+'</div>');
+  } catch (error) {
+    notify(error.message||'No se pudo leer el archivo.');
+  }
+}
+async function run(fn,form) {
+  if (busy) return;
+  busy=true;
+  const controls=[...(form?.querySelectorAll('button')||[])];
+  controls.forEach(b=>b.disabled=true);
+  try {await fn();}
+  catch(error) {
+    const line=form?.querySelector('.error');
+    if (line) {line.hidden=false;line.textContent=error.message;}
+    else notify(error.message);
+  } finally {
+    busy=false;
+    controls.forEach(b=>b.disabled=false);
+  }
+}
+function dispatch(action,value) {
+  switch(action) {
+    case 'profile': {
+      const p=state.profile||{};
+      open('Perfil',field('Nombre','name','text',p.name||'','required maxlength="60"')+
+        field('Fecha de nacimiento','birth','date',p.birth||'','required max="'+dayKey(new Date())+'"')+
+        field('Hora de nacimiento (opcional)','birthTime','time',p.birthTime)+
+        field('Peso al nacer en gramos (opcional)','birthWeight','number',p.birthWeight,'min="1" max="100000" step="1" inputmode="numeric" placeholder="3200"')+
+        field('Hora habitual de dormir','bedtime','time',p.bedtime||'20:00','required'),data=>({action,...Object.fromEntries(data),birthWeight:data.get('birthWeight')?Number(data.get('birthWeight')):null}),
+        undefined,
+        '<div class="actions backup"><button type="button" class="ghost" data-action="export">Exportar copia de seguridad</button><button type="button" class="ghost" data-action="import">Restaurar copia de seguridad</button></div><input type="file" id="import-file" accept="application/json" hidden>');
+      content.querySelector('#import-file').onchange=handleImportFile;
+      break;
+    }
+    case 'export': exportBackup();break;
+    case 'import': content.querySelector('#import-file').click();break;
+    case 'confirm-import': return run(async()=>{
+      state={profile:pendingImport.profile??null,items:Array.isArray(pendingImport.items)?pendingImport.items:[]};
+      await storage.save(state);
+      pendingImport=null;
+      modal.close();
+      render();
+      notify('Diario restaurado desde la copia de seguridad');
+    });
+    case 'manual': {
+      const s=find(value)||{};
+      open(value?'Editar sueño':'Añadir sueño',
+        '<label>Tipo<select name="type"><option value="nap">Siesta</option><option value="night" '+(s.type==='night'?'selected':'')+'>Sueño nocturno</option></select></label>'+
+        field('Se durmió','start','datetime-local',nowInput(s.start??Date.now()-1800000),'required')+
+        field('Despertó','end','datetime-local',s.end===null?'':nowInput(s.end??Date.now()),s.end===null?'':'required'),
+        data=>({action:'sleep',id:s.id,type:data.get('type'),start:new Date(data.get('start')).getTime(),end:data.get('end')?new Date(data.get('end')).getTime():null}),s.id);
+      break;
+    }
+    case 'start': return run(()=>change({action,type:value}));
+    case 'stop': return run(()=>change({action,id:value}));
+    case 'wake': return run(()=>change({action}));
+    case 'gallery': gallery=value;render();break;
+    case 'month': photoForm('month',list('month').find(i=>i.month===Number(value)),Number(value));break;
+    case 'memory': photoForm('memory',find(value));break;
+    case 'step': {
+      cal=new Date(cal.getFullYear(),cal.getMonth()+Number(value),1);
+      selected=dayKey(cal);
+      renderCalendar();
+      break;
+    }
+    case 'today': selected=dayKey(new Date());cal=new Date(selected+'T12:00');renderCalendar();break;
+    case 'day': selected=value;renderCalendar();break;
+    case 'weight': {
+      const w=find(value)||{};
+      const today=dayKey(new Date());
+      open(w.id?'Editar peso':'Registrar peso',
+        field('Peso en gramos','grams','number',w.grams,'required min="1" max="100000" step="1" inputmode="numeric" placeholder="4500"')+
+        field('Fecha','date','date',w.date||(selected<=today?selected:today),'required max="'+today+'"')+note(w.note),
+        data=>({action,id:w.id,grams:Number(data.get('grams')),date:data.get('date'),note:data.get('note')}),w.id);
+      break;
+    }
+    case 'event': {
+      const i=find(value)||{};
+      open(i.id?'Editar cita':'Nueva cita',field('Título','title','text',i.title,'required maxlength="120"')+
+        field('Fecha','date','date',i.date||selected,'required')+field('Hora (opcional)','time','time',i.time)+note(i.note),
+        data=>({action,id:i.id,...Object.fromEntries(data)}),i.id);
+      break;
+    }
+    case 'delete': {
+      if (confirm('¿Eliminar este registro?')) return run(async()=>{await change({action,id:value});modal.close();});
+      break;
+    }
+    case 'close': modal.close();break;
+  }
+}
+document.addEventListener('click',e=>{
+  const target=e.target.closest('[data-action]');
+  if (target) dispatch(target.dataset.action,target.dataset.value);
+});
+settings.addEventListener('click',()=>dispatch('profile'));
+window.addEventListener('hashchange',render);
+function unavailable(){
+  root.innerHTML='<section class="card"><h1>No se pudo abrir el diario</h1><p>Cierra y vuelve a abrir JULIAPP. Si el problema continúa, revisa que el iPhone tenga espacio de almacenamiento libre.</p></section>';
+}
+(async()=>{
+  try {
+    state=await storage.load();
+    render();
+  } catch {
+    unavailable();
+    return;
+  }
+  if ('serviceWorker' in navigator) {
+    try {await navigator.serviceWorker.register('./sw.js');} catch {}
+  }
+})();
+setInterval(updateForecast,15000);
