@@ -69,9 +69,12 @@ function renderSleep() {
   const recent=[...list('sleep'),...list('wake')].sort((a,b)=>(b.start??b.time)-(a.start??a.time)).slice(0,12);
   const todayKey=dayKey(new Date());
   const todayQuick=list('quick').filter(q=>dayKey(new Date(q.time))===todayKey).sort((a,b)=>b.time-a.time);
+  const quickCount=type=>todayQuick.filter(q=>q.type===type).length;
+  const lastQuick=todayQuick[0];
   root.innerHTML='<div class="intro"><p class="eyebrow">'+fmt(Date.now(),{weekday:'long',day:'numeric',month:'long'})+'</p><h1>El sueño de '+name+'</h1></div><section class="hero card" id="forecast"></section>'
-   +'<section class="card"><h2>Registro rápido</h2><div class="actions">'+button(quickLabel.bottle,'log','ghost','bottle')+button(quickLabel.poop,'log','ghost','poop')+button(quickLabel.pee,'log','ghost','pee')+'</div>'
-   +(todayQuick.length?'<div class="chips">'+todayQuick.map(q=>'<button type="button" class="chip" data-action="quick-edit" data-value="'+q.id+'">'+quickLabel[q.type]+' · '+clock(q.time)+'</button>').join('')+'</div>':'<p class="empty">Todavía no hay registros rápidos hoy.</p>')+'</section>'
+   +'<section class="card"><div class="spread"><h2>Registro rápido</h2>'+button('Ver historial','quick-history')+'</div><div class="actions">'+button(quickLabel.bottle,'log','ghost','bottle')+button(quickLabel.poop,'log','ghost','poop')+button(quickLabel.pee,'log','ghost','pee')+'</div>'
+   +'<div class="chips"><span class="chip stat">🍼 '+quickCount('bottle')+'</span><span class="chip stat">💩 '+quickCount('poop')+'</span><span class="chip stat">💧 '+quickCount('pee')+'</span></div>'
+   +(lastQuick?'<p>Último: '+quickLabel[lastQuick.type]+' · '+clock(lastQuick.time)+' '+button('Editar','quick-edit','ghost',lastQuick.id)+'</p>':'<p class="empty">Todavía no hay registros rápidos hoy.</p>')+'</section>'
    +'<section class="card"><div class="spread"><h2>Registrar sueño</h2>'+button('Añadir manualmente','manual')+'</div><div class="actions" id="sleep-actions"></div></section>'
    +'<section class="card"><h2>Historial reciente</h2>'+ (recent.length?recent.map(i=>i.kind==='wake'
     ?'<div class="row"><div><h3>Despertó</h3><p>'+datetime(i.time)+'</p></div>'+button('Eliminar','delete','ghost',i.id)+'</div>'
@@ -180,6 +183,29 @@ async function jpeg(file) {
     return canvas.toDataURL('image/jpeg',.84).split(',')[1];
   } finally {URL.revokeObjectURL(url);}
 }
+function quickHistory() {
+  const quicks=list('quick').slice().sort((a,b)=>b.time-a.time);
+  if (!quicks.length) {
+    open('Historial de registros rápidos','<p class="empty">Todavía no hay registros guardados.</p>');
+    return;
+  }
+  const groups=[];
+  for (const q of quicks) {
+    const key=dayKey(new Date(q.time));
+    let group=groups.find(g=>g.key===key);
+    if (!group) {group={key,items:[]};groups.push(group);}
+    group.items.push(q);
+  }
+  const html=groups.map(({key,items})=>{
+    const counts=['bottle','poop','pee'].map(type=>{
+      const n=items.filter(i=>i.type===type).length;
+      return n?quickLabel[type]+' · '+n:'';
+    }).filter(Boolean).join('   ');
+    const rows=items.map(i=>'<div class="row"><div><h3>'+quickLabel[i.type]+'</h3><p>'+clock(i.time)+(i.note?' · '+esc(i.note):'')+'</p></div>'+button('Editar','quick-edit','ghost',i.id)+'</div>').join('');
+    return '<div class="history-day"><h3>'+niceDay(key)+'</h3><p class="eyebrow">'+counts+'</p>'+rows+'</div>';
+  }).join('');
+  open('Historial de registros rápidos',html);
+}
 function photoForm(action,entry,month) {
   const title=action==='month'?(month===12?'Primer año':'Foto del mes '+month):(entry?'Editar recuerdo':'Nuevo recuerdo');
   const fileRequired=entry?'':'required';
@@ -277,6 +303,7 @@ function dispatch(action,value) {
     case 'stop': return run(()=>change({action,id:value}));
     case 'wake': return run(()=>change({action}));
     case 'log': return run(()=>change({action:'quick',type:value},quickLabel[value]+' registrado a las '+clock(Date.now())));
+    case 'quick-history': quickHistory();break;
     case 'quick-edit': {
       const q=find(value)||{};
       open(q.id?'Editar registro':'Nuevo registro',
