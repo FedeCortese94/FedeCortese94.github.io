@@ -23,6 +23,7 @@ const niceDay=value=>fmt(value+'T12:00',{day:'numeric',month:'long',year:'numeri
 const nowInput=(value=Date.now())=>dayKey(new Date(value))+'T'+clock(value);
 const grams=value=>new Intl.NumberFormat('es-ES').format(value)+' g';
 const typeName=type=>type==='night'?'Sueño nocturno':'Siesta';
+const quickLabel={bottle:'🍼 Biberón',poop:'💩 Popó',pee:'💧 Pipí'};
 const button=(label,action,style='ghost',value)=>'<button type="button" class="'+style+'" data-action="'+action+'"'+(value===undefined?'':' data-value="'+esc(value)+'"')+'>'+label+'</button>';
 const find=id=>state.items.find(i=>i.id===id);
 const list=kind=>state.items.filter(i=>i.kind===kind);
@@ -40,11 +41,11 @@ function notify(text) {
   clearTimeout(toastTimer);
   toastTimer=setTimeout(()=>toast.hidden=true,3200);
 }
-async function change(data) {
+async function change(data,message='Guardado en el diario') {
   state=storage.commit(state,data);
   await storage.save(state);
   render();
-  notify('Guardado en el diario');
+  notify(message);
 }
 function render() {
   if (!state) return;
@@ -66,7 +67,11 @@ function render() {
 function renderSleep() {
   const name=esc(state.profile.name);
   const recent=[...list('sleep'),...list('wake')].sort((a,b)=>(b.start??b.time)-(a.start??a.time)).slice(0,12);
+  const todayKey=dayKey(new Date());
+  const todayQuick=list('quick').filter(q=>dayKey(new Date(q.time))===todayKey).sort((a,b)=>b.time-a.time);
   root.innerHTML='<div class="intro"><p class="eyebrow">'+fmt(Date.now(),{weekday:'long',day:'numeric',month:'long'})+'</p><h1>El sueño de '+name+'</h1></div><section class="hero card" id="forecast"></section>'
+   +'<section class="card"><h2>Registro rápido</h2><div class="actions">'+button(quickLabel.bottle,'log','ghost','bottle')+button(quickLabel.poop,'log','ghost','poop')+button(quickLabel.pee,'log','ghost','pee')+'</div>'
+   +(todayQuick.length?'<div class="chips">'+todayQuick.map(q=>'<button type="button" class="chip" data-action="quick-edit" data-value="'+q.id+'">'+quickLabel[q.type]+' · '+clock(q.time)+'</button>').join('')+'</div>':'<p class="empty">Todavía no hay registros rápidos hoy.</p>')+'</section>'
    +'<section class="card"><div class="spread"><h2>Registrar sueño</h2>'+button('Añadir manualmente','manual')+'</div><div class="actions" id="sleep-actions"></div></section>'
    +'<section class="card"><h2>Historial reciente</h2>'+ (recent.length?recent.map(i=>i.kind==='wake'
     ?'<div class="row"><div><h3>Despertó</h3><p>'+datetime(i.time)+'</p></div>'+button('Eliminar','delete','ghost',i.id)+'</div>'
@@ -121,17 +126,21 @@ function renderCalendar() {
   const length=new Date(y,m+1,0).getDate();
   const events=list('event').sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
   const weights=list('weight').sort((a,b)=>b.date.localeCompare(a.date));
+  const quicks=list('quick');
   const today=dayKey(new Date());
   const current=events.filter(i=>i.date===selected);
+  const currentQuick=quicks.filter(i=>dayKey(new Date(i.time))===selected).sort((a,b)=>b.time-a.time);
   const upcoming=events.filter(i=>i.date>=today && i.date!==selected).slice(0,6);
+  const hasMarks=date=>events.some(e=>e.date===date)||weights.some(w=>w.date===date)||quicks.some(q=>dayKey(new Date(q.time))===date);
   const weightRow=i=>'<div class="row"><div><h3>'+grams(i.grams)+'</h3><p>'+niceDay(i.date)+'</p>'+(i.note?'<p>'+esc(i.note)+'</p>':'')+'</div>'+button('Editar peso','weight','ghost',i.id)+'</div>';
   const row=i=>'<div class="row"><div><h3>'+esc(i.title)+'</h3><p>'+niceDay(i.date)+(i.time?' · '+i.time:'')+'</p>'+(i.note?'<p>'+esc(i.note)+'</p>':'')+'</div>'+button('Editar','event','ghost',i.id)+'</div>';
+  const quickRow=i=>'<div class="row"><div><h3>'+quickLabel[i.type]+'</h3><p>'+datetime(i.time)+'</p>'+(i.note?'<p>'+esc(i.note)+'</p>':'')+'</div>'+button('Editar','quick-edit','ghost',i.id)+'</div>';
   root.innerHTML='<div class="intro spread"><div><h1>Calendario</h1><p>Citas y planes en familia.</p></div>'+button('Nueva cita','event','primary')+'</div><section class="card"><div class="spread"><h2>'+fmt(cal,{month:'long',year:'numeric'})+'</h2><div>'+button('‹','step','ghost',-1)+' '+button('Hoy','today')+' '+button('›','step','ghost',1)+'</div></div><div class="calendar">'+
     ['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'].map(d=>'<small>'+d+'</small>').join('')+'<span></span>'.repeat(offset)+
     Array.from({length},(_,i)=>{
       const date=dayKey(new Date(y,m,i+1));
-      return '<button type="button" data-action="day" data-value="'+date+'" aria-label="'+niceDay(date)+'" aria-pressed="'+(date===selected)+'" class="'+((events.some(e=>e.date===date)||weights.some(w=>w.date===date))?'has ':'')+(date===today?'today':'')+'">'+(i+1)+'</button>';
-    }).join('')+'</div></section><section class="card"><h2>'+niceDay(selected)+'</h2>'+(current.length?current.map(row).join(''):'<p class="empty">Sin citas para este día.</p>')+'</section>'+
+      return '<button type="button" data-action="day" data-value="'+date+'" aria-label="'+niceDay(date)+'" aria-pressed="'+(date===selected)+'" class="'+(hasMarks(date)?'has ':'')+(date===today?'today':'')+'">'+(i+1)+'</button>';
+    }).join('')+'</div></section><section class="card"><h2>'+niceDay(selected)+'</h2>'+(current.length||currentQuick.length?current.map(row).join('')+currentQuick.map(quickRow).join(''):'<p class="empty">Sin citas ni registros para este día.</p>')+'</section>'+
     (upcoming.length?'<section class="card"><h2>Próximas citas</h2>'+upcoming.map(row).join('')+'</section>':'')+
     '<section class="card"><div class="spread"><h2>Historial de peso</h2>'+button('Registrar peso','weight','blue')+'</div>'+
     (weights.length?weights.map(weightRow).join(''):'<p class="empty">Todavía no hay pesajes registrados.</p>')+
@@ -209,7 +218,7 @@ async function handleImportFile(e) {
     open('Restaurar copia de seguridad',
       '<p>Este archivo contiene el perfil de <strong>'+esc(info.profile||'sin definir')+'</strong>, con '+
       info.sleep+' registros de sueño, '+info.wake+' despertares, '+info.weight+' pesajes, '+
-      info.event+' citas, '+info.memory+' recuerdos y '+info.month+' fotos del mes.</p>'+
+      info.event+' citas, '+info.memory+' recuerdos, '+info.month+' fotos del mes y '+info.quick+' registros rápidos (biberón, popó, pipí).</p>'+
       '<p><strong>Esto reemplazará todo el diario guardado en este iPhone.</strong> Esta acción no se puede deshacer.</p>'+
       '<div class="actions">'+button('Reemplazar y restaurar','confirm-import','danger')+button('Cancelar','close')+'</div>');
   } catch (error) {
@@ -267,6 +276,17 @@ function dispatch(action,value) {
     case 'start': return run(()=>change({action,type:value}));
     case 'stop': return run(()=>change({action,id:value}));
     case 'wake': return run(()=>change({action}));
+    case 'log': return run(()=>change({action:'quick',type:value},quickLabel[value]+' registrado a las '+clock(Date.now())));
+    case 'quick-edit': {
+      const q=find(value)||{};
+      open(q.id?'Editar registro':'Nuevo registro',
+        '<label>Tipo<select name="type"><option value="bottle" '+(q.type==='bottle'?'selected':'')+'>'+quickLabel.bottle+'</option>'+
+        '<option value="poop" '+(q.type==='poop'?'selected':'')+'>'+quickLabel.poop+'</option>'+
+        '<option value="pee" '+(q.type==='pee'?'selected':'')+'>'+quickLabel.pee+'</option></select></label>'+
+        field('Hora','time','datetime-local',nowInput(q.time??Date.now()),'required')+note(q.note),
+        data=>({action:'quick',id:q.id,type:data.get('type'),time:new Date(data.get('time')).getTime(),note:data.get('note')}),q.id);
+      break;
+    }
     case 'gallery': gallery=value;render();break;
     case 'month': photoForm('month',list('month').find(i=>i.month===Number(value)),Number(value));break;
     case 'memory': photoForm('memory',find(value));break;

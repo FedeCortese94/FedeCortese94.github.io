@@ -139,6 +139,16 @@ export function commit(state, input) {
       items.push({ id, kind: 'month', month: input.month, date: input.date, note: clean(input.note, 500), photo });
       return { ...state, items };
     }
+    case 'quick': {
+      check(['bottle', 'poop', 'pee'].includes(input.type), 'Tipo de registro inválido.');
+      const id = input.id || crypto.randomUUID();
+      if (input.id) check(findItem(state, id)?.kind === 'quick', 'Registro no encontrado.');
+      const time = input.time ?? Date.now();
+      check(isInstant(time), 'Revisa la hora del registro.');
+      const items = without(state, id);
+      items.push({ id, kind: 'quick', type: input.type, time, note: clean(input.note, 500) });
+      return { ...state, items };
+    }
     case 'delete': return { ...state, items: without(state, input.id) };
     default: fail('Acción desconocida.');
   }
@@ -149,7 +159,7 @@ export function summarize(state) {
   return {
     profile: state.profile?.name || null,
     sleep: count('sleep'), wake: count('wake'), weight: count('weight'),
-    event: count('event'), memory: count('memory'), month: count('month'),
+    event: count('event'), memory: count('memory'), month: count('month'), quick: count('quick'),
   };
 }
 export function validBackup(value) {
