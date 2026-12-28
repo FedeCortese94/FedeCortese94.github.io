@@ -369,7 +369,8 @@ function dispatch(action,value) {
         field('Hora habitual de dormir','bedtime','time',p.bedtime||'20:00','required'),data=>({action,...Object.fromEntries(data),birthWeight:data.get('birthWeight')?Number(data.get('birthWeight')):null}),
         undefined,
         '<div class="actions backup"><button type="button" class="ghost" data-action="export">Exportar copia de seguridad</button><button type="button" class="ghost" data-action="import">Restaurar copia de seguridad</button></div><input type="file" id="import-file" accept="application/json" hidden>'+
-        syncSection());
+        syncSection()+
+        '<div class="actions backup"><h3>Actualizaciones</h3><button type="button" class="ghost" data-action="check-update">Buscar actualización ahora</button></div>');
       content.querySelector('#import-file').onchange=handleImportFile;
       profileModalOpen=true;
       break;
@@ -408,6 +409,15 @@ function dispatch(action,value) {
       modal.close();
       render();
       notify('Diario restaurado desde la copia de seguridad');
+    });
+    case 'check-update': return run(async()=>{
+      if (!('serviceWorker' in navigator)) { notify('Este iPhone no admite actualizaciones automáticas.'); return; }
+      const regs=await navigator.serviceWorker.getRegistrations();
+      for (const r of regs) await r.unregister();
+      const keys=await caches.keys();
+      for (const k of keys) await caches.delete(k);
+      notify('Actualizando…');
+      location.reload();
     });
     case 'manual': {
       const s=find(value)||{};
@@ -496,7 +506,16 @@ function unavailable(){
     return;
   }
   if ('serviceWorker' in navigator) {
-    try {await navigator.serviceWorker.register('./sw.js');} catch {}
+    try {
+      const reg=await navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'});
+      reg.update().catch(()=>{});
+      let reloaded=false;
+      navigator.serviceWorker.addEventListener('controllerchange',()=>{
+        if (reloaded) return;
+        reloaded=true;
+        location.reload();
+      });
+    } catch {}
   }
   try {await sync.init();} catch {}
 })();
