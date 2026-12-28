@@ -107,23 +107,35 @@ export async function resolveConflict(roomId, conflictId, which) {
 export function pushToConnected() {
   for (const roomId of Object.keys(peers)) {
     const rt = runtime[roomId];
-    if (rt?.connected && rt.channel) sendFullState(rt.channel);
+    if (rt?.connected && rt.channel) sendFullState(roomId, rt.channel);
   }
 }
 
 export function syncNow() {
   for (const roomId of Object.keys(peers)) {
     const rt = runtime[roomId];
-    if (rt?.connected && rt.channel) sendFullState(rt.channel);
+    if (rt?.connected && rt.channel) sendFullState(roomId, rt.channel);
     else attemptConnect(roomId);
   }
+}
+
+// Si el canal se cayó sin avisar (el teléfono se alejó, cambió de red, se
+// bloqueó la pantalla...), lo notamos aquí y dejamos que el bucle de
+// reintento vuelva a conectar, en vez de quedarnos creyendo por error que
+// seguimos sincronizados.
+function markDisconnected(roomId) {
+  const rt = runtime[roomId];
+  if (rt && rt.connected) { rt.connected = false; emit('status'); }
 }
 
 function startLoop(roomId) {
   stopLoop(roomId);
   const rt = { pc: null, channel: null, connected: false, lastOfferSessionId: null, lastSeenOfferId: null };
   runtime[roomId] = rt;
-  rt.timer = setInterval(() => { if (!rt.connected) attemptConnect(roomId); }, RETRY_MS);
+  rt.timer = setInterval(() => {
+    if (rt.connected && rt.channel && rt.channel.readyState !== 'open') markDisconnected(roomId);
+    if (!rt.connected) attemptConnect(roomId);
+  }, RETRY_MS);
   attemptConnect(roomId);
 }
 function stopLoop(roomId) {
@@ -161,6 +173,7 @@ async function attemptConnect(roomId) {
 
 async function connectAsOfferer(roomId) {
   const rt = runtime[roomId];
+  try { rt.pc?.close(); } catch {}
   const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
   const channel = pc.createDataChannel('sync');
   wireChannel(roomId, pc, channel);
@@ -185,6 +198,7 @@ async function connectAsAnswerer(roomId) {
   const offer = await relay('GET', roomId, 'offer');
   if (!offer || offer.sessionId === rt.lastSeenOfferId) return;
   rt.lastSeenOfferId = offer.sessionId;
+  try { rt.pc?.close(); } catch {}
   const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
   pc.addEventListener('datachannel', e => wireChannel(roomId, pc, e.channel));
   await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
@@ -203,7 +217,7 @@ function wireChannel(roomId, pc, channel) {
   channel.addEventListener('open', async () => {
     rt.connected = true;
     emit('status');
-    await sendFullState(channel);
+    await sendFullState(roomId, channel);
   });
   channel.addEventListener('close', () => { if (runtime[roomId]) { runtime[roomId].connected = false; emit('status'); } });
   channel.addEventListener('error', () => { try { pc.close(); } catch {} });
@@ -221,14 +235,19 @@ function wireChannel(roomId, pc, channel) {
   });
 }
 
-async function sendFullState(channel) {
+async function sendFullState(roomId, channel) {
   const state = await storage.load();
   const payload = JSON.stringify({ profile: state.profile, items: state.items });
   const total = Math.max(1, Math.ceil(payload.length / CHUNK_SIZE));
   for (let i = 0; i < total; i++) {
-    if (channel.readyState !== 'open') return;
+    if (channel.readyState !== 'open') { markDisconnected(roomId); return; }
     while (channel.bufferedAmount > 1_000_000) await sleep(30);
-    channel.send(JSON.stringify({ t: 'state', i, total, part: payload.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE) }));
+    try {
+      channel.send(JSON.stringify({ t: 'state', i, total, part: payload.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE) }));
+    } catch {
+      markDisconnected(roomId);
+      return;
+    }
   }
 }
 
