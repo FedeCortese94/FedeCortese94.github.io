@@ -10,14 +10,27 @@ const RELAY = 'https://juliapp-signal.cortese-federico-a2013.workers.dev';
 // basta (routers que bloquean la conexión directa en un sentido, algo
 // habitual con redes domésticas reales), TURN sirve de intermediario de
 // resguardo: solo pasa bytes cifrados que no puede leer, nunca el diario
-// en claro, y solo se usa cuando la conexión directa no es fiable.
-const ICE_SERVERS = [
-  { urls: 'stun:stun.l.google.com:19302' },
-  { urls: 'stun:openrelay.metered.ca:80' },
-  { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
-  { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
-  { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
-];
+// en claro, y solo se usa cuando la conexión directa no es fiable. Las
+// credenciales TURN se piden al buzón (que guarda la llave real) y
+// caducan solas al cabo de una hora.
+const FALLBACK_ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+let iceServersCache = null;
+let iceServersCacheAt = 0;
+async function getIceServers() {
+  const now = Date.now();
+  if (iceServersCache && now - iceServersCacheAt < 30 * 60 * 1000) return iceServersCache;
+  try {
+    const resp = await fetch(RELAY + '/turn');
+    if (!resp.ok) throw new Error('turn http ' + resp.status);
+    const data = await resp.json();
+    if (!data || !Array.isArray(data.iceServers)) throw new Error('turn payload');
+    iceServersCache = data.iceServers;
+    iceServersCacheAt = now;
+    return iceServersCache;
+  } catch {
+    return FALLBACK_ICE_SERVERS;
+  }
+}
 const RETRY_MS = 8000;
 const POLL_MS = 2500;
 const CHUNK_SIZE = 32000;
@@ -201,7 +214,7 @@ async function attemptConnect(roomId) {
 async function connectAsOfferer(roomId) {
   const rt = runtime[roomId];
   try { rt.pc?.close(); } catch {}
-  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  const pc = new RTCPeerConnection({ iceServers: await getIceServers() });
   const channel = pc.createDataChannel('sync');
   wireChannel(roomId, pc, channel);
   const offer = await pc.createOffer();
@@ -226,7 +239,7 @@ async function connectAsAnswerer(roomId) {
   if (!offer || offer.sessionId === rt.lastSeenOfferId) return;
   rt.lastSeenOfferId = offer.sessionId;
   try { rt.pc?.close(); } catch {}
-  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  const pc = new RTCPeerConnection({ iceServers: await getIceServers() });
   pc.addEventListener('datachannel', e => wireChannel(roomId, pc, e.channel));
   await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
   const answer = await pc.createAnswer();

@@ -9,6 +9,7 @@ const ROOM_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const SLOTS = new Set(['offer', 'answer']);
 const MAX_BODY = 200000;
 const TTL_SECONDS = 180;
+const TURN_TTL_SECONDS = 3600;
 
 function withCors(res) {
   res.headers.set('Access-Control-Allow-Origin', '*');
@@ -18,11 +19,37 @@ function withCors(res) {
   return res;
 }
 
+// Credencial TURN de muy corta duración: solo sirve para que dos iPhones
+// ya emparejados abran el canal directo cuando su red no lo permite solos.
+// La llave real (TURN_KEY_ID/TURN_KEY_API_TOKEN) nunca sale de aquí.
+let turnCookie;
+async function turnCredentials(env) {
+  const headers = {
+    Authorization: `Bearer ${env.TURN_KEY_API_TOKEN}`,
+    'Content-Type': 'application/json',
+  };
+  if (turnCookie) headers['Cookie'] = turnCookie;
+  const resp = await fetch(
+    `https://rtc.live.cloudflare.com/v1/turn/keys/${env.TURN_KEY_ID}/credentials/generate-ice-servers`,
+    { method: 'POST', headers, body: JSON.stringify({ ttl: TURN_TTL_SECONDS }) }
+  );
+  const setCookie = resp.headers.get('Set-Cookie');
+  if (setCookie) turnCookie = setCookie.split(';')[0];
+  if (!resp.ok) return withCors(new Response('turn unavailable', { status: 502 }));
+  const data = await resp.json();
+  return withCors(Response.json(data));
+}
+
 export default {
   async fetch(request, env) {
     if (request.method === 'OPTIONS') return withCors(new Response(null, { status: 204 }));
 
     const url = new URL(request.url);
+    if (url.pathname === '/turn' && request.method === 'GET') {
+      try { return await turnCredentials(env); }
+      catch (e) { return withCors(new Response('turn error: ' + e.message, { status: 500 })); }
+    }
+
     const match = url.pathname.match(/^\/r\/([^/]+)\/([^/]+)$/);
     if (!match) return withCors(new Response('not found', { status: 404 }));
     const [, room, slot] = match;
