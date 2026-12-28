@@ -34,7 +34,20 @@ Guarda el archivo exportado en un lugar seguro (Archivos, iCloud, correo) para n
 
 ## Compartir el diario entre dos iPhones
 
-Todavía no está disponible. Está previsto para una siguiente fase, para que dos iPhones en la misma Wi-Fi puedan ver y editar el mismo diario sin depender de un ordenador.
+Desde **Perfil → Compartir el diario**:
+
+1. En el primer iPhone, toca **Vincular con otro iPhone → Mostrar mi código**.
+2. En el segundo, toca **Vincular con otro iPhone → Escanear su código** y apunta la cámara al código del primero. Solo hace falta hacerlo una vez.
+3. Si alguno de los dos ya tenía su propio diario, la app lo avisa antes de combinarlos: se unen todos los registros sin borrar nada.
+
+A partir de ahí, mientras los dos iPhones estén en la misma red Wi‑Fi con la app abierta, los cambios se intercambian solos en cuanto se guardan, sin ningún paso extra. Si no se han visto todavía (o se perdió la conexión), el botón **Sincronizar ahora** fuerza el reintento.
+
+- Si ambos añaden cosas distintas estando separados, al reconectar se quedan las dos.
+- Si los dos editan **lo mismo** de forma distinta, la app no decide por su cuenta: aparece en **Resolver conflictos**, mostrando ambas versiones para elegir.
+- Si por error se registra un sueño que se solapa con otro (por ejemplo, los dos lo anotaron a la vez), aparece un aviso en la pantalla de sueño para revisarlo.
+- **Desvincular** corta el enlace entre los dos teléfonos sin borrar nada de lo ya guardado en ninguno.
+
+Esto no pasa por ningún servidor de terceros con el diario: los dos teléfonos se conectan directamente entre sí. Solo usan un intermediario mínimo, propio, para encontrarse al principio (un simple "cartero" que entrega el apretón de manos de conexión y lo olvida a los pocos segundos); nunca llega a ver fotos, nombres ni ningún dato del diario.
 
 ## Probar en el ordenador (solo para desarrollo)
 
