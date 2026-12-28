@@ -43,6 +43,12 @@ export function __debugRuntime(roomId) {
   if (!rt) return null;
   return { connected: rt.connected, connecting: rt.connecting, readyState: rt.channel?.readyState, pcState: rt.pc?.connectionState, iceState: rt.pc?.iceConnectionState };
 }
+export function __debugKill(roomId) {
+  const rt = runtime[roomId];
+  if (!rt) return;
+  try { rt.channel?.close(); } catch {}
+  try { rt.pc?.close(); } catch {}
+}
 
 export function getPeersStatus() {
   return Object.values(peers).map(p => ({
