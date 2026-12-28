@@ -17,7 +17,6 @@ let selected=dayKey(new Date());
 let cal=new Date(selected+'T12:00');
 let toastTimer;
 let pendingImport=null;
-let pendingMerge=null;
 let profileModalOpen=false;
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const fmt=(value,options)=>new Intl.DateTimeFormat('es-ES',options).format(new Date(value));
@@ -244,7 +243,7 @@ function photoForm(action,entry,month) {
 function syncSection() {
   const peers=sync.getPeersStatus();
   const conflicts=sync.getConflicts();
-  const rows=peers.map(p=>'<div class="row"><div><h3>'+(p.connected?'🟢 Conectado':'⚪️ Sin conexión ahora')+'</h3><p>'+(p.lastSyncAt?'Última sincronización: '+datetime(p.lastSyncAt):'Todavía sin sincronizar')+'</p>'+(p.pendingMerge?'<p>⚠️ Hay cambios del otro iPhone esperando para combinarse.</p>':'')+'</div>'+(p.pendingMerge?button('Combinar diarios pendiente','confirm-pending-merge','danger',p.roomId):'')+button('Desvincular','unlink','danger',p.roomId)+'</div>').join('');
+  const rows=peers.map(p=>'<div class="row"><div><h3>'+(p.connected?'🟢 Conectado':'⚪️ Sin conexión ahora')+'</h3><p>'+(p.lastSyncAt?'Última sincronización: '+datetime(p.lastSyncAt):'Todavía sin sincronizar')+'</p></div>'+button('Desvincular','unlink','danger',p.roomId)+'</div>').join('');
   return '<div class="actions backup"><h3>Compartir el diario</h3>'+
     (peers.length?rows:'<p class="empty">Todavía no está vinculado con otro iPhone.</p>')+
     '<div class="actions">'+button('Vincular con otro iPhone','pair')+(peers.length?button('Sincronizar ahora','sync-now'):'')+
@@ -398,15 +397,6 @@ function dispatch(action,value) {
       const [roomId,id,which]=value.split('|');
       return run(async()=>{await sync.resolveConflict(roomId,id,which);showConflicts();notify('Conflicto resuelto');});
     }
-    case 'confirm-merge': return run(async()=>{const proceed=pendingMerge;pendingMerge=null;await proceed();modal.close();notify('Diarios combinados');});
-    case 'confirm-pending-merge': {
-      pendingMerge=async()=>{await sync.confirmPendingMerge(value);};
-      open('Combinar diarios',
-        '<p>El otro iPhone tiene cambios esperando desde hace rato para combinarse con este.</p>'+
-        '<p>Si combinas, se unirán los registros de los dos sin borrar nada. Si algo coincide pero es distinto en cada uno, te lo preguntaré después para que elijas.</p>'+
-        '<div class="actions">'+button('Combinar','confirm-merge','primary')+button('Ahora no','close')+'</div>');
-      break;
-    }
     case 'export': exportBackup();break;
     case 'import': content.querySelector('#import-file').click();break;
     case 'confirm-import': return run(async()=>{
@@ -495,14 +485,7 @@ modal.addEventListener('close',()=>{profileModalOpen=false;});
 sync.on('applied',async()=>{state=await storage.load();render();});
 sync.on('status',()=>{if (profileModalOpen) dispatch('profile');});
 sync.on('conflicts',()=>notify('El otro iPhone registró algo distinto en lo mismo: revísalo en Perfil.'));
-sync.on('confirm-first-merge',payload=>{
-  pendingMerge=payload.proceed;
-  open('Combinar diarios',
-    '<p>El otro iPhone ya tiene su propio diario (perfil: <strong>'+esc(payload.localSummary.profile||'sin definir')+'</strong>).</p>'+
-    '<p>Si combinas, se unirán los registros de los dos sin borrar nada. Si algo coincide pero es distinto en cada uno, te lo preguntaré después para que elijas.</p>'+
-    '<p class="eyebrow">Si tocas "Ahora no", los cambios del otro iPhone quedarán esperando: puedes combinarlos cuando quieras desde Perfil.</p>'+
-    '<div class="actions">'+button('Combinar','confirm-merge','primary')+button('Ahora no','close')+'</div>');
-});
+sync.on('first-merged',()=>notify('Diarios combinados automáticamente con el otro iPhone.'));
 function unavailable(){
   root.innerHTML='<section class="card"><h1>No se pudo abrir el diario</h1><p>Cierra y vuelve a abrir JULIAPP. Si el problema continúa, revisa que el iPhone tenga espacio de almacenamiento libre.</p></section>';
 }

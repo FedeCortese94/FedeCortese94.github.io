@@ -67,7 +67,6 @@ export function getPeersStatus() {
     roomId: p.roomId, name: p.name || '', lastSyncAt: p.lastSyncAt || null,
     connected: !!runtime[p.roomId]?.connected,
     conflicts: (p.conflicts || []).length,
-    pendingMerge: !!runtime[p.roomId]?.pendingRemoteState,
   }));
 }
 
@@ -292,42 +291,13 @@ async function sendFullState(roomId, channel) {
   }
 }
 
-function hasContent(state) {
-  return !!state.profile || (state.items && state.items.length > 0);
-}
-
 async function handleRemoteState(roomId, remoteState) {
   const peer = peers[roomId];
-  const rt = runtime[roomId];
   if (!peer) return;
   const localState = await storage.load();
   const firstEver = !peer.baseline || peer.baseline.length === 0;
-  if (firstEver && hasContent(localState) && hasContent(remoteState)) {
-    // Queda guardado aquí, no solo en el aviso: si no se confirma al toque,
-    // el botón "Combinar diarios pendiente" de Perfil sigue disponible y usa
-    // siempre la versión más reciente, en vez de quedar bloqueado para
-    // siempre sin ningún aviso visible.
-    if (rt) rt.pendingRemoteState = remoteState;
-    emit('status');
-    emit('confirm-first-merge', {
-      roomId,
-      localSummary: storage.summarize(localState),
-      proceed: async () => { await confirmPendingMerge(roomId); },
-      cancel: () => {},
-    });
-    return;
-  }
   await applyMerge(roomId, localState, remoteState);
-}
-
-export async function confirmPendingMerge(roomId) {
-  const rt = runtime[roomId];
-  if (!rt?.pendingRemoteState) return false;
-  const remoteState = rt.pendingRemoteState;
-  rt.pendingRemoteState = null;
-  const localState = await storage.load();
-  await applyMerge(roomId, localState, remoteState);
-  return true;
+  if (firstEver) emit('first-merged');
 }
 
 async function applyMerge(roomId, localState, remoteState) {
