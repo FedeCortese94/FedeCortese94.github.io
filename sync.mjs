@@ -92,11 +92,24 @@ export async function resolveConflict(roomId, conflictId, which) {
   await savePeers();
   emit('applied');
   emit('status');
+  pushToConnected();
+}
+
+// Empuja el estado actual a todos los iPhones ya conectados; a los que no
+// lo están, intenta conectar. Así "Sincronizar ahora" también sirve para
+// reenviar cambios hechos después de la primera conexión.
+export function pushToConnected() {
+  for (const roomId of Object.keys(peers)) {
+    const rt = runtime[roomId];
+    if (rt?.connected && rt.channel) sendFullState(rt.channel);
+  }
 }
 
 export function syncNow() {
   for (const roomId of Object.keys(peers)) {
-    if (!runtime[roomId]?.connected) attemptConnect(roomId);
+    const rt = runtime[roomId];
+    if (rt?.connected && rt.channel) sendFullState(rt.channel);
+    else attemptConnect(roomId);
   }
 }
 

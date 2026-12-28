@@ -48,6 +48,7 @@ function notify(text) {
 async function change(data,message='Guardado en el diario') {
   state=storage.commit(state,data);
   await storage.save(state);
+  sync.pushToConnected();
   render();
   notify(message);
 }
@@ -396,6 +397,7 @@ function dispatch(action,value) {
     case 'confirm-import': return run(async()=>{
       state={profile:pendingImport.profile??null,items:Array.isArray(pendingImport.items)?pendingImport.items:[]};
       await storage.save(state);
+      sync.pushToConnected();
       pendingImport=null;
       modal.close();
       render();
