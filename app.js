@@ -73,15 +73,21 @@ function renderSleep() {
   const name=esc(state.profile.name);
   const recent=[...list('sleep'),...list('wake')].sort((a,b)=>(b.start??b.time)-(a.start??a.time)).slice(0,12);
   const todayKey=dayKey(new Date());
-  const todayQuick=list('quick').filter(q=>dayKey(new Date(q.time))===todayKey).sort((a,b)=>b.time-a.time);
+  const allQuick=list('quick').sort((a,b)=>b.time-a.time);
+  const todayQuick=allQuick.filter(q=>dayKey(new Date(q.time))===todayKey);
   const quickCount=type=>todayQuick.filter(q=>q.type===type).length;
-  const lastQuick=todayQuick[0];
+  const lastQuickByType=type=>allQuick.find(q=>q.type===type);
   const overlaps=overlappingSleep();
   root.innerHTML='<div class="intro"><p class="eyebrow">'+fmt(Date.now(),{weekday:'long',day:'numeric',month:'long'})+'</p><h1>El sueño de '+name+'</h1></div><section class="hero card" id="forecast"></section>'
    +(overlaps.length?'<section class="card warn"><h2>⚠️ Sueños solapados</h2><p>Dos registros se superponen en el tiempo, puede pasar al combinar el diario con otro iPhone. Revisa el historial reciente y corrige o elimina uno.</p></section>':'')
    +'<section class="card"><div class="spread"><h2>Registro rápido</h2>'+button('Ver historial','quick-history')+'</div><div class="actions">'+button(quickLabel.bottle,'log','ghost','bottle')+button(quickLabel.poop,'log','ghost','poop')+button(quickLabel.pee,'log','ghost','pee')+'</div>'
    +'<div class="chips"><span class="chip stat">🍼 '+quickCount('bottle')+'</span><span class="chip stat">💩 '+quickCount('poop')+'</span><span class="chip stat">💧 '+quickCount('pee')+'</span></div>'
-   +(lastQuick?'<p>Último: '+quickLabel[lastQuick.type]+' · '+clock(lastQuick.time)+' '+button('Editar','quick-edit','ghost',lastQuick.id)+'</p>':'<p class="empty">Todavía no hay registros rápidos hoy.</p>')+'</section>'
+   +(allQuick.length?['bottle','poop','pee'].map(type=>{
+      const last=lastQuickByType(type);
+      if (!last) return '<p class="empty">'+quickLabel[type]+': sin registros.</p>';
+      const when=dayKey(new Date(last.time))===todayKey?clock(last.time):datetime(last.time);
+      return '<p>'+quickLabel[type]+' · '+when+' '+button('Editar','quick-edit','ghost',last.id)+'</p>';
+    }).join(''):'<p class="empty">Todavía no hay registros rápidos.</p>')+'</section>'
    +'<section class="card"><div class="spread"><h2>Registrar sueño</h2>'+button('Añadir manualmente','manual')+'</div><div class="actions" id="sleep-actions"></div></section>'
    +'<section class="card"><h2>Historial reciente</h2>'+ (recent.length?recent.map(i=>i.kind==='wake'
     ?'<div class="row"><div><h3>Despertó</h3><p>'+datetime(i.time)+'</p></div>'+button('Eliminar','delete','ghost',i.id)+'</div>'

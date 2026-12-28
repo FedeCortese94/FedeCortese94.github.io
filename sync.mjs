@@ -126,11 +126,33 @@ function startLoop(roomId) {
   stopLoop(roomId);
   const rt = { pc: null, channel: null, connected: false, lastOfferSessionId: null, lastSeenOfferId: null };
   runtime[roomId] = rt;
-  rt.timer = setInterval(() => {
-    if (rt.connected && rt.channel && rt.channel.readyState !== 'open') markDisconnected(roomId);
-    if (!rt.connected) attemptConnect(roomId);
-  }, RETRY_MS);
+  rt.timer = setInterval(() => checkConnection(roomId), RETRY_MS);
   attemptConnect(roomId);
+}
+
+// Se ejecuta cada pocos segundos para cada iPhone vinculado.
+function checkConnection(roomId) {
+  const rt = runtime[roomId];
+  const peer = peers[roomId];
+  if (!rt || !peer) return;
+  const badChannel = rt.connected && rt.channel && rt.channel.readyState !== 'open';
+  const badPc = rt.connected && rt.pc && ['disconnected', 'failed', 'closed'].includes(rt.pc.connectionState);
+  if (badChannel || badPc) markDisconnected(roomId);
+  if (!rt.connected) { attemptConnect(roomId); return; }
+  // El que escaneó el código (role "answerer") sigue comprobando si llegó
+  // una oferta nueva incluso creyéndose ya conectado: si el otro teléfono
+  // notó antes que nosotros que la conexión se había caído y ya reinició
+  // la suya, si no hiciéramos esto nos quedaríamos esperando para siempre
+  // sin enterarnos de que hay una conexión nueva esperando respuesta.
+  if (peer.role === 'answerer') checkForFreshOffer(roomId);
+}
+
+async function checkForFreshOffer(roomId) {
+  const rt = runtime[roomId];
+  if (!rt || rt.connecting) return;
+  rt.connecting = true;
+  try { await connectAsAnswerer(roomId); } catch { /* se reintenta en el próximo ciclo */ }
+  finally { if (runtime[roomId]) runtime[roomId].connecting = false; }
 }
 function stopLoop(roomId) {
   const rt = runtime[roomId];
