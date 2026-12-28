@@ -27,7 +27,7 @@ const niceDay=value=>fmt(value+'T12:00',{day:'numeric',month:'long',year:'numeri
 const nowInput=(value=Date.now())=>dayKey(new Date(value))+'T'+clock(value);
 const grams=value=>new Intl.NumberFormat('es-ES').format(value)+' g';
 const typeName=type=>type==='night'?'Sueño nocturno':'Siesta';
-const quickLabel={bottle:'🍼 Biberón',poop:'💩 Popó',pee:'💧 Pipí'};
+const quickLabel={bottle:'🍼 Mamadera',poop:'💩 Popó',pee:'💧 Pipí'};
 const button=(label,action,style='ghost',value)=>'<button type="button" class="'+style+'" data-action="'+action+'"'+(value===undefined?'':' data-value="'+esc(value)+'"')+'>'+label+'</button>';
 const find=id=>state.items.find(i=>i.id===id && !i.deleted);
 const list=kind=>state.items.filter(i=>i.kind===kind && !i.deleted);
@@ -336,7 +336,7 @@ async function handleImportFile(e) {
     open('Restaurar copia de seguridad',
       '<p>Este archivo contiene el perfil de <strong>'+esc(info.profile||'sin definir')+'</strong>, con '+
       info.sleep+' registros de sueño, '+info.wake+' despertares, '+info.weight+' pesajes, '+
-      info.event+' citas, '+info.memory+' recuerdos, '+info.month+' fotos del mes y '+info.quick+' registros rápidos (biberón, popó, pipí).</p>'+
+      info.event+' citas, '+info.memory+' recuerdos, '+info.month+' fotos del mes y '+info.quick+' registros rápidos (mamadera, popó, pipí).</p>'+
       '<p><strong>Esto reemplazará todo el diario guardado en este iPhone.</strong> Esta acción no se puede deshacer.</p>'+
       '<div class="actions">'+button('Reemplazar y restaurar','confirm-import','danger')+button('Cancelar','close')+'</div>');
   } catch (error) {
