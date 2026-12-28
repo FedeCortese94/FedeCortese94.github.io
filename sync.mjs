@@ -6,7 +6,18 @@ import { merge } from './merge.mjs';
 // entre los dos iPhones por el canal que se abre después.
 const RELAY = 'https://juliapp-signal.cortese-federico-a2013.workers.dev';
 
-const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+// STUN ayuda a los dos iPhones a encontrarse directamente. Cuando eso no
+// basta (routers que bloquean la conexión directa en un sentido, algo
+// habitual con redes domésticas reales), TURN sirve de intermediario de
+// resguardo: solo pasa bytes cifrados que no puede leer, nunca el diario
+// en claro, y solo se usa cuando la conexión directa no es fiable.
+const ICE_SERVERS = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: 'stun:openrelay.metered.ca:80' },
+  { urls: 'turn:openrelay.metered.ca:80', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:openrelay.metered.ca:443', username: 'openrelayproject', credential: 'openrelayproject' },
+  { urls: 'turn:openrelay.metered.ca:443?transport=tcp', username: 'openrelayproject', credential: 'openrelayproject' },
+];
 const RETRY_MS = 8000;
 const POLL_MS = 2500;
 const CHUNK_SIZE = 32000;
