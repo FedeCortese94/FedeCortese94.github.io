@@ -1,5 +1,5 @@
-const shell='juliapp-shell-v2';
-const assets=['/','/app.js','/style.css','/sleep.mjs','/storage.mjs','/icon.png','/manifest.webmanifest'];
+const shell='juliapp-shell-v3';
+const assets=['/','/app.js','/style.css','/sleep.mjs','/storage.mjs','/merge.mjs','/sync.mjs','/vendor/qrcode-encode.mjs','/vendor/jsQR.js','/icon.png','/manifest.webmanifest'];
 self.addEventListener('install',event=>{
   event.waitUntil(caches.open(shell).then(cache=>cache.addAll(assets)).then(()=>self.skipWaiting()));
 });

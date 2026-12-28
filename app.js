@@ -1,5 +1,7 @@
 import { predict } from './sleep.mjs';
 import * as storage from './storage.mjs';
+import * as sync from './sync.mjs';
+import { qrcode } from './vendor/qrcode-encode.mjs';
 
 const root=document.querySelector('#root');
 const modal=document.querySelector('#modal');
@@ -15,6 +17,8 @@ let selected=dayKey(new Date());
 let cal=new Date(selected+'T12:00');
 let toastTimer;
 let pendingImport=null;
+let pendingMerge=null;
+let profileModalOpen=false;
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const fmt=(value,options)=>new Intl.DateTimeFormat('es-ES',options).format(new Date(value));
 const clock=value=>fmt(value,{hour:'2-digit',minute:'2-digit'});
@@ -25,8 +29,8 @@ const grams=value=>new Intl.NumberFormat('es-ES').format(value)+' g';
 const typeName=type=>type==='night'?'Sueño nocturno':'Siesta';
 const quickLabel={bottle:'🍼 Biberón',poop:'💩 Popó',pee:'💧 Pipí'};
 const button=(label,action,style='ghost',value)=>'<button type="button" class="'+style+'" data-action="'+action+'"'+(value===undefined?'':' data-value="'+esc(value)+'"')+'>'+label+'</button>';
-const find=id=>state.items.find(i=>i.id===id);
-const list=kind=>state.items.filter(i=>i.kind===kind);
+const find=id=>state.items.find(i=>i.id===id && !i.deleted);
+const list=kind=>state.items.filter(i=>i.kind===kind && !i.deleted);
 const duration=ms=>{
   const minutes=Math.floor(ms/60000);
   if (minutes<1) return 'menos de 1 min';
@@ -71,7 +75,9 @@ function renderSleep() {
   const todayQuick=list('quick').filter(q=>dayKey(new Date(q.time))===todayKey).sort((a,b)=>b.time-a.time);
   const quickCount=type=>todayQuick.filter(q=>q.type===type).length;
   const lastQuick=todayQuick[0];
+  const overlaps=overlappingSleep();
   root.innerHTML='<div class="intro"><p class="eyebrow">'+fmt(Date.now(),{weekday:'long',day:'numeric',month:'long'})+'</p><h1>El sueño de '+name+'</h1></div><section class="hero card" id="forecast"></section>'
+   +(overlaps.length?'<section class="card warn"><h2>⚠️ Sueños solapados</h2><p>Dos registros se superponen en el tiempo, puede pasar al combinar el diario con otro iPhone. Revisa el historial reciente y corrige o elimina uno.</p></section>':'')
    +'<section class="card"><div class="spread"><h2>Registro rápido</h2>'+button('Ver historial','quick-history')+'</div><div class="actions">'+button(quickLabel.bottle,'log','ghost','bottle')+button(quickLabel.poop,'log','ghost','poop')+button(quickLabel.pee,'log','ghost','pee')+'</div>'
    +'<div class="chips"><span class="chip stat">🍼 '+quickCount('bottle')+'</span><span class="chip stat">💩 '+quickCount('poop')+'</span><span class="chip stat">💧 '+quickCount('pee')+'</span></div>'
    +(lastQuick?'<p>Último: '+quickLabel[lastQuick.type]+' · '+clock(lastQuick.time)+' '+button('Editar','quick-edit','ghost',lastQuick.id)+'</p>':'<p class="empty">Todavía no hay registros rápidos hoy.</p>')+'</section>'
@@ -104,6 +110,15 @@ function updateForecast() {
   }
   const elapsed=active?'<p>'+typeName(active.type)+' en curso · '+duration(Date.now()-active.start)+'</p>':'';
   forecast.innerHTML='<p class="eyebrow">'+heading+'</p><div class="time">'+(estimate?.target?clock(estimate.target):'—:—')+'</div><p>'+caption+'</p>'+(detail?'<p>'+detail+'</p>':'')+elapsed;
+}
+function overlappingSleep() {
+  const sleeps=list('sleep').filter(s=>s.end!==null);
+  const pairs=[];
+  for (let i=0;i<sleeps.length;i++) for (let j=i+1;j<sleeps.length;j++) {
+    const a=sleeps[i],b=sleeps[j];
+    if (a.start<b.end && b.start<a.end) pairs.push([a,b]);
+  }
+  return pairs;
 }
 const photoUrl=entry=>'data:image/jpeg;base64,'+entry.photo;
 function renderPhotos() {
@@ -219,6 +234,76 @@ function photoForm(action,entry,month) {
       return {action,id:action==='memory'?entry?.id:undefined,month,title:data.get('title'),date:data.get('date'),note:data.get('note'),photo};
     },entry?.id);
 }
+function syncSection() {
+  const peers=sync.getPeersStatus();
+  const conflicts=sync.getConflicts();
+  const rows=peers.map(p=>'<div class="row"><div><h3>'+(p.connected?'🟢 Conectado':'⚪️ Sin conexión ahora')+'</h3><p>'+(p.lastSyncAt?'Última sincronización: '+datetime(p.lastSyncAt):'Todavía sin sincronizar')+'</p></div>'+button('Desvincular','unlink','danger',p.roomId)+'</div>').join('');
+  return '<div class="actions backup"><h3>Compartir el diario</h3>'+
+    (peers.length?rows:'<p class="empty">Todavía no está vinculado con otro iPhone.</p>')+
+    '<div class="actions">'+button('Vincular con otro iPhone','pair')+(peers.length?button('Sincronizar ahora','sync-now'):'')+
+    (conflicts.length?button('Resolver conflictos ('+conflicts.length+')','conflicts','danger'):'')+'</div></div>';
+}
+function describeRecord(r) {
+  if (!r) return 'No existe';
+  if (r.id==='profile') return 'Perfil: '+esc(r.name)+' · nace '+niceDay(r.birth);
+  if (r.deleted) return 'Eliminado';
+  switch(r.kind) {
+    case 'sleep': return typeName(r.type)+' · '+datetime(r.start)+(r.end?' – '+clock(r.end):' (en curso)');
+    case 'weight': return grams(r.grams)+' · '+niceDay(r.date);
+    case 'event': return esc(r.title)+' · '+niceDay(r.date);
+    case 'memory': return 'Recuerdo: '+esc(r.title);
+    case 'month': return 'Foto del mes '+r.month;
+    case 'quick': return quickLabel[r.type]+' · '+clock(r.time);
+    default: return 'Registro';
+  }
+}
+function showConflicts() {
+  const items=sync.getConflicts();
+  if (!items.length) {open('Conflictos','<p class="empty">No hay conflictos pendientes.</p>');return;}
+  const html=items.map(c=>'<div class="row"><div><h3>Conflicto</h3>'+
+    '<p>Aquí: '+describeRecord(c.local)+'</p><p>En el otro iPhone: '+describeRecord(c.remote)+'</p></div>'+
+    '<div class="actions">'+button('Conservar este','resolve-conflict','ghost',c.roomId+'|'+c.id+'|local')+button('Usar el otro','resolve-conflict','ghost',c.roomId+'|'+c.id+'|remote')+'</div></div>').join('');
+  open('Conflictos pendientes ('+items.length+')',html);
+}
+function showQr(qrText) {
+  const code=qrcode(0,'M');
+  code.addData(qrText);
+  code.make();
+  open('Tu código de vinculación',
+    '<div class="qr-wrap">'+code.createSvgTag(6,8)+'</div>'+
+    '<p>Pide a la otra persona que abra JULIAPP, toque el icono de ajustes y elija "Escanear su código".</p>'+
+    '<p class="eyebrow">Esta ventana se cerrará sola al conectarse.</p>');
+}
+async function startScan() {
+  open('Escanear código','<div class="qr-wrap"><video id="qr-video" playsinline autoplay muted></video></div><p class="eyebrow">Apunta la cámara al código del otro iPhone.</p>');
+  const video=content.querySelector('#qr-video');
+  let stream;
+  try { stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:'environment'}}); }
+  catch { notify('No se pudo acceder a la cámara. Revisa los permisos de Safari para JULIAPP.'); return; }
+  if (!modal.open) { stream.getTracks().forEach(t=>t.stop()); return; }
+  video.srcObject=stream;
+  const canvas=document.createElement('canvas');
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  let stop=false;
+  const cleanup=()=>{stop=true;stream.getTracks().forEach(t=>t.stop());};
+  modal.addEventListener('close',cleanup,{once:true});
+  const tick=()=>{
+    if (stop) return;
+    if (video.readyState===video.HAVE_ENOUGH_DATA && video.videoWidth) {
+      canvas.width=video.videoWidth;canvas.height=video.videoHeight;
+      ctx.drawImage(video,0,0,canvas.width,canvas.height);
+      const imageData=ctx.getImageData(0,0,canvas.width,canvas.height);
+      const found=window.jsQR(imageData.data,imageData.width,imageData.height);
+      if (found?.data) {
+        cleanup();
+        run(async()=>{await sync.pairFromCode(found.data);modal.close();notify('Emparejado. Conectando…');});
+        return;
+      }
+    }
+    requestAnimationFrame(tick);
+  };
+  requestAnimationFrame(tick);
+}
 function exportBackup() {
   const payload=JSON.stringify({app:'juliapp',version:1,exportedAt:new Date().toISOString(),profile:state.profile,items:state.items});
   const blob=new Blob([payload],{type:'application/json'});
@@ -276,10 +361,36 @@ function dispatch(action,value) {
         field('Peso al nacer en gramos (opcional)','birthWeight','number',p.birthWeight,'min="1" max="100000" step="1" inputmode="numeric" placeholder="3200"')+
         field('Hora habitual de dormir','bedtime','time',p.bedtime||'20:00','required'),data=>({action,...Object.fromEntries(data),birthWeight:data.get('birthWeight')?Number(data.get('birthWeight')):null}),
         undefined,
-        '<div class="actions backup"><button type="button" class="ghost" data-action="export">Exportar copia de seguridad</button><button type="button" class="ghost" data-action="import">Restaurar copia de seguridad</button></div><input type="file" id="import-file" accept="application/json" hidden>');
+        '<div class="actions backup"><button type="button" class="ghost" data-action="export">Exportar copia de seguridad</button><button type="button" class="ghost" data-action="import">Restaurar copia de seguridad</button></div><input type="file" id="import-file" accept="application/json" hidden>'+
+        syncSection());
       content.querySelector('#import-file').onchange=handleImportFile;
+      profileModalOpen=true;
       break;
     }
+    case 'pair': {
+      open('Vincular con otro iPhone',
+        '<p>Acercad los dos iPhones y conectaos a la misma red Wi‑Fi. Solo hace falta hacer esto una vez.</p>'+
+        '<div class="actions">'+button('Mostrar mi código','pair-host','primary')+button('Escanear su código','pair-scan')+'</div>');
+      break;
+    }
+    case 'pair-host': return run(async()=>{
+      const {qrText}=await sync.startPairingAsHost();
+      showQr(qrText);
+    });
+    case 'pair-scan': startScan();break;
+    case 'sync-now': sync.syncNow();notify('Buscando al otro iPhone…');break;
+    case 'unlink': {
+      if (confirm('¿Desvincular este iPhone? Dejaréis de compartir el diario hasta que os volváis a emparejar.')) {
+        return run(async()=>{await sync.unlink(value);dispatch('profile');});
+      }
+      break;
+    }
+    case 'conflicts': showConflicts();break;
+    case 'resolve-conflict': {
+      const [roomId,id,which]=value.split('|');
+      return run(async()=>{await sync.resolveConflict(roomId,id,which);showConflicts();notify('Conflicto resuelto');});
+    }
+    case 'confirm-merge': return run(async()=>{const proceed=pendingMerge;pendingMerge=null;await proceed();modal.close();notify('Diarios combinados');});
     case 'export': exportBackup();break;
     case 'import': content.querySelector('#import-file').click();break;
     case 'confirm-import': return run(async()=>{
@@ -354,6 +465,17 @@ document.addEventListener('click',e=>{
 });
 settings.addEventListener('click',()=>dispatch('profile'));
 window.addEventListener('hashchange',render);
+modal.addEventListener('close',()=>{profileModalOpen=false;});
+sync.on('applied',async()=>{state=await storage.load();render();});
+sync.on('status',()=>{if (profileModalOpen) dispatch('profile');});
+sync.on('conflicts',()=>notify('El otro iPhone registró algo distinto en lo mismo: revísalo en Perfil.'));
+sync.on('confirm-first-merge',payload=>{
+  pendingMerge=payload.proceed;
+  open('Combinar diarios',
+    '<p>El otro iPhone ya tiene su propio diario (perfil: <strong>'+esc(payload.localSummary.profile||'sin definir')+'</strong>).</p>'+
+    '<p>Si combinas, se unirán los registros de los dos sin borrar nada. Si algo coincide pero es distinto en cada uno, te lo preguntaré después para que elijas.</p>'+
+    '<div class="actions">'+button('Combinar','confirm-merge','primary')+button('Cancelar','close')+'</div>');
+});
 function unavailable(){
   root.innerHTML='<section class="card"><h1>No se pudo abrir el diario</h1><p>Cierra y vuelve a abrir JULIAPP. Si el problema continúa, revisa que el iPhone tenga espacio de almacenamiento libre.</p></section>';
 }
@@ -368,5 +490,6 @@ function unavailable(){
   if ('serviceWorker' in navigator) {
     try {await navigator.serviceWorker.register('./sw.js');} catch {}
   }
+  try {await sync.init();} catch {}
 })();
 setInterval(updateForecast,15000);

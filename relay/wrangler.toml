@@ -1,0 +1,7 @@
+name = "juliapp-signal"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+
+[[kv_namespaces]]
+binding = "SIGNAL"
+id = "1ffd9963a67b431c922bca7227b4dcec"

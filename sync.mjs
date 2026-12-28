@@ -1,0 +1,248 @@
+import * as storage from './storage.mjs';
+import { merge } from './merge.mjs';
+
+// Dirección del buzón de señalización (Cloudflare Worker). Solo transporta
+// el apretón de manos técnico de WebRTC; el diario viaja siempre directo
+// entre los dos iPhones por el canal que se abre después.
+const RELAY = 'https://juliapp-signal.cortese-federico-a2013.workers.dev';
+
+const ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+const RETRY_MS = 8000;
+const POLL_MS = 2500;
+const CHUNK_SIZE = 32000;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+let deviceId;
+let peers = {}; // roomId -> { roomId, role, name, lastSyncAt, baseline, conflicts }
+const runtime = {}; // roomId -> { pc, channel, connected, timer, lastOfferSessionId, lastAnswered }
+const listeners = {};
+export function on(event, handler) { (listeners[event] ??= []).push(handler); }
+function emit(event, payload) { for (const h of listeners[event] || []) h(payload); }
+
+async function relay(method, roomId, slot, body) {
+  const url = RELAY + '/r/' + roomId + '/' + slot;
+  const res = await fetch(url, body === undefined
+    ? { method }
+    : { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+  if (res.status === 404) return null;
+  if (!res.ok) throw new Error('relay-error');
+  return method === 'GET' ? res.json() : null;
+}
+
+async function savePeers() { await storage.putRaw('peers', peers); }
+
+export async function init() {
+  deviceId = await storage.getRaw('deviceId');
+  if (!deviceId) { deviceId = crypto.randomUUID(); await storage.putRaw('deviceId', deviceId); }
+  peers = (await storage.getRaw('peers')) || {};
+  for (const roomId of Object.keys(peers)) startLoop(roomId);
+}
+
+export function getPeersStatus() {
+  return Object.values(peers).map(p => ({
+    roomId: p.roomId, name: p.name || '', lastSyncAt: p.lastSyncAt || null,
+    connected: !!runtime[p.roomId]?.connected,
+    conflicts: (p.conflicts || []).length,
+  }));
+}
+
+export async function startPairingAsHost() {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  const roomId = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  peers[roomId] = { roomId, role: 'offerer', name: '', lastSyncAt: null, baseline: [], conflicts: [] };
+  await savePeers();
+  startLoop(roomId);
+  return { roomId, qrText: 'JULIAPP-SYNC-1:' + roomId };
+}
+
+export async function pairFromCode(text) {
+  const match = /^JULIAPP-SYNC-1:([A-Za-z0-9_-]{16,64})$/.exec(String(text || '').trim());
+  if (!match) throw new Error('Ese código no es de JULIAPP. Pide que te muestren el suyo de nuevo.');
+  const roomId = match[1];
+  if (peers[roomId]) return; // ya emparejado
+  peers[roomId] = { roomId, role: 'answerer', name: '', lastSyncAt: null, baseline: [], conflicts: [] };
+  await savePeers();
+  startLoop(roomId);
+}
+
+export async function unlink(roomId) {
+  stopLoop(roomId);
+  delete peers[roomId];
+  await savePeers();
+  emit('status');
+}
+
+export function getConflicts() {
+  const all = [];
+  for (const p of Object.values(peers)) for (const c of p.conflicts || []) all.push({ roomId: p.roomId, ...c });
+  return all;
+}
+
+export async function resolveConflict(roomId, conflictId, which) {
+  const peer = peers[roomId];
+  if (!peer) return;
+  const conflict = (peer.conflicts || []).find(c => c.id === conflictId);
+  if (!conflict) return;
+  const chosen = which === 'remote' ? conflict.remote : conflict.local;
+  let state = await storage.load();
+  state = storage.applyResolution(state, chosen);
+  await storage.save(state);
+  peer.conflicts = peer.conflicts.filter(c => c.id !== conflictId);
+  peer.baseline = [...peer.baseline.filter(b => b.id !== conflictId), chosen];
+  await savePeers();
+  emit('applied');
+  emit('status');
+}
+
+export function syncNow() {
+  for (const roomId of Object.keys(peers)) {
+    if (!runtime[roomId]?.connected) attemptConnect(roomId);
+  }
+}
+
+function startLoop(roomId) {
+  stopLoop(roomId);
+  const rt = { pc: null, channel: null, connected: false, lastOfferSessionId: null, lastSeenOfferId: null };
+  runtime[roomId] = rt;
+  rt.timer = setInterval(() => { if (!rt.connected) attemptConnect(roomId); }, RETRY_MS);
+  attemptConnect(roomId);
+}
+function stopLoop(roomId) {
+  const rt = runtime[roomId];
+  if (!rt) return;
+  clearInterval(rt.timer);
+  try { rt.channel?.close(); } catch {}
+  try { rt.pc?.close(); } catch {}
+  delete runtime[roomId];
+}
+
+async function waitIceComplete(pc) {
+  if (pc.iceGatheringState === 'complete') return;
+  await Promise.race([
+    new Promise(resolve => {
+      pc.addEventListener('icegatheringstatechange', function handler() {
+        if (pc.iceGatheringState === 'complete') { pc.removeEventListener('icegatheringstatechange', handler); resolve(); }
+      });
+    }),
+    sleep(5000),
+  ]);
+}
+
+async function attemptConnect(roomId) {
+  const peer = peers[roomId];
+  const rt = runtime[roomId];
+  if (!peer || !rt || rt.connecting || rt.connected) return;
+  rt.connecting = true;
+  try {
+    if (peer.role === 'offerer') await connectAsOfferer(roomId);
+    else await connectAsAnswerer(roomId);
+  } catch { /* se reintenta en el próximo ciclo */ }
+  finally { if (runtime[roomId]) runtime[roomId].connecting = false; }
+}
+
+async function connectAsOfferer(roomId) {
+  const rt = runtime[roomId];
+  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  const channel = pc.createDataChannel('sync');
+  wireChannel(roomId, pc, channel);
+  const offer = await pc.createOffer();
+  await pc.setLocalDescription(offer);
+  await waitIceComplete(pc);
+  const sessionId = crypto.randomUUID();
+  rt.pc = pc;
+  await relay('POST', roomId, 'offer', { sessionId, sdp: pc.localDescription.sdp });
+  for (let i = 0; i < 6 && runtime[roomId] && !rt.connected; i++) {
+    await sleep(POLL_MS);
+    const answer = await relay('GET', roomId, 'answer');
+    if (answer && answer.sessionId === sessionId && !pc.currentRemoteDescription) {
+      await pc.setRemoteDescription({ type: 'answer', sdp: answer.sdp });
+      break;
+    }
+  }
+}
+
+async function connectAsAnswerer(roomId) {
+  const rt = runtime[roomId];
+  const offer = await relay('GET', roomId, 'offer');
+  if (!offer || offer.sessionId === rt.lastSeenOfferId) return;
+  rt.lastSeenOfferId = offer.sessionId;
+  const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
+  pc.addEventListener('datachannel', e => wireChannel(roomId, pc, e.channel));
+  await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
+  const answer = await pc.createAnswer();
+  await pc.setLocalDescription(answer);
+  await waitIceComplete(pc);
+  rt.pc = pc;
+  await relay('POST', roomId, 'answer', { sessionId: offer.sessionId, sdp: pc.localDescription.sdp });
+}
+
+function wireChannel(roomId, pc, channel) {
+  const rt = runtime[roomId];
+  if (!rt) { try { pc.close(); } catch {} return; }
+  rt.channel = channel;
+  let incoming = null;
+  channel.addEventListener('open', async () => {
+    rt.connected = true;
+    emit('status');
+    await sendFullState(channel);
+  });
+  channel.addEventListener('close', () => { if (runtime[roomId]) { runtime[roomId].connected = false; emit('status'); } });
+  channel.addEventListener('error', () => { try { pc.close(); } catch {} });
+  channel.addEventListener('message', async e => {
+    let msg; try { msg = JSON.parse(e.data); } catch { return; }
+    if (msg.t !== 'state') return;
+    if (!incoming || incoming.total !== msg.total) incoming = { parts: new Array(msg.total), received: 0 };
+    if (incoming.parts[msg.i] === undefined) incoming.received++;
+    incoming.parts[msg.i] = msg.part;
+    if (incoming.received === msg.total) {
+      const remoteState = JSON.parse(incoming.parts.join(''));
+      incoming = null;
+      await handleRemoteState(roomId, remoteState);
+    }
+  });
+}
+
+async function sendFullState(channel) {
+  const state = await storage.load();
+  const payload = JSON.stringify({ profile: state.profile, items: state.items });
+  const total = Math.max(1, Math.ceil(payload.length / CHUNK_SIZE));
+  for (let i = 0; i < total; i++) {
+    if (channel.readyState !== 'open') return;
+    while (channel.bufferedAmount > 1_000_000) await sleep(30);
+    channel.send(JSON.stringify({ t: 'state', i, total, part: payload.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE) }));
+  }
+}
+
+function hasContent(state) {
+  return !!state.profile || (state.items && state.items.length > 0);
+}
+
+async function handleRemoteState(roomId, remoteState) {
+  const peer = peers[roomId];
+  if (!peer) return;
+  const localState = await storage.load();
+  const firstEver = !peer.baseline || peer.baseline.length === 0;
+  if (firstEver && hasContent(localState) && hasContent(remoteState)) {
+    emit('confirm-first-merge', {
+      roomId,
+      localSummary: storage.summarize(localState),
+      proceed: async () => { await applyMerge(roomId, localState, remoteState); },
+      cancel: () => {},
+    });
+    return;
+  }
+  await applyMerge(roomId, localState, remoteState);
+}
+
+async function applyMerge(roomId, localState, remoteState) {
+  const peer = peers[roomId];
+  const result = merge(localState, remoteState, peer.baseline || []);
+  await storage.save({ profile: result.profile, items: result.items });
+  peer.baseline = result.baseline;
+  peer.lastSyncAt = Date.now();
+  peer.conflicts = result.conflicts;
+  await savePeers();
+  emit('applied');
+  emit('status');
+  if (result.conflicts.length) emit('conflicts');
+}

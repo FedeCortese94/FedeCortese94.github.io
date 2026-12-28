@@ -31,6 +31,24 @@ export async function save(state) {
     tx.onerror = () => reject(tx.error);
   });
 }
+export async function getRaw(key) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const req = d.transaction(STORE).objectStore(STORE).get(key);
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+}
+export async function putRaw(key, value) {
+  const d = await db();
+  return new Promise((resolve, reject) => {
+    const tx = d.transaction(STORE, 'readwrite');
+    tx.objectStore(STORE).put(value, key);
+    tx.oncomplete = resolve;
+    tx.onabort = () => reject(tx.error);
+    tx.onerror = () => reject(tx.error);
+  });
+}
 
 const fail = message => { throw new Error(message); };
 const check = (valid, message) => { if (!valid) fail(message); };
@@ -54,11 +72,12 @@ function checkPhoto(photo) {
 }
 function checkOverlap(items, id, start, end) {
   check(isInstant(start) && (end === null || (isInstant(end) && end > start)), 'Revisa las horas de sueño.');
-  const overlap = items.some(s => s.kind === 'sleep' && s.id !== id && s.start < (end ?? Infinity) && start < (s.end ?? Infinity));
+  const overlap = items.some(s => s.kind === 'sleep' && !s.deleted && s.id !== id && s.start < (end ?? Infinity) && start < (s.end ?? Infinity));
   if (overlap) fail('Ya hay un sueño registrado en ese horario.');
 }
 const without = (state, id) => state.items.filter(i => i.id !== id);
-const findItem = (state, id) => state.items.find(i => i.id === id);
+const findItem = (state, id) => state.items.find(i => i.id === id && !i.deleted);
+const stamp = item => ({ ...item, updatedAt: Date.now() });
 
 export function commit(state, input) {
   switch (input.action) {
@@ -69,25 +88,25 @@ export function commit(state, input) {
       const birthTime = input.birthTime || '';
       check(!birthTime || isTime(birthTime), 'Revisa la hora de nacimiento.');
       const birthWeight = input.birthWeight === '' || input.birthWeight == null ? null : weight(Number(input.birthWeight));
-      return { ...state, profile: { name, birth: input.birth, bedtime: input.bedtime, birthTime, birthWeight } };
+      return { ...state, profile: { name, birth: input.birth, bedtime: input.bedtime, birthTime, birthWeight, updatedAt: Date.now() } };
     }
     case 'start': {
       check(['nap', 'night'].includes(input.type), 'Tipo de sueño inválido.');
-      check(!state.items.some(s => s.kind === 'sleep' && s.end === null), 'Ya hay un sueño en curso. Registra primero el despertar.');
+      check(!state.items.some(s => s.kind === 'sleep' && !s.deleted && s.end === null), 'Ya hay un sueño en curso. Registra primero el despertar.');
       const id = crypto.randomUUID();
       const start = Date.now();
       checkOverlap(state.items, id, start, null);
-      return { ...state, items: [...state.items, { id, kind: 'sleep', type: input.type, start, end: null }] };
+      return { ...state, items: [...state.items, stamp({ id, kind: 'sleep', type: input.type, start, end: null })] };
     }
     case 'stop': {
       const current = findItem(state, input.id);
       check(current?.kind === 'sleep' && current.end === null, 'Ese sueño no está en curso.');
       const end = Math.max(Date.now(), current.start + 1);
-      return { ...state, items: [...without(state, input.id), { ...current, end }] };
+      return { ...state, items: [...without(state, input.id), stamp({ ...current, end })] };
     }
     case 'wake': {
       const id = crypto.randomUUID();
-      return { ...state, items: [...state.items, { id, kind: 'wake', time: Date.now() }] };
+      return { ...state, items: [...state.items, stamp({ id, kind: 'wake', time: Date.now() })] };
     }
     case 'sleep': {
       const id = input.id || crypto.randomUUID();
@@ -95,7 +114,7 @@ export function commit(state, input) {
       check(['nap', 'night'].includes(input.type), 'Tipo de sueño inválido.');
       const items = without(state, id);
       checkOverlap(items, id, input.start, input.end ?? null);
-      items.push({ id, kind: 'sleep', type: input.type, start: input.start, end: input.end ?? null });
+      items.push(stamp({ id, kind: 'sleep', type: input.type, start: input.start, end: input.end ?? null }));
       return { ...state, items };
     }
     case 'weight': {
@@ -103,7 +122,7 @@ export function commit(state, input) {
       if (input.id) check(findItem(state, id)?.kind === 'weight', 'Pesaje no encontrado.');
       check(isDate(input.date) && input.date <= todayMax(), 'Revisa la fecha del pesaje.');
       const items = without(state, id);
-      items.push({ id, kind: 'weight', date: input.date, grams: weight(Number(input.grams)), note: clean(input.note, 500) });
+      items.push(stamp({ id, kind: 'weight', date: input.date, grams: weight(Number(input.grams)), note: clean(input.note, 500) }));
       return { ...state, items };
     }
     case 'event': {
@@ -112,7 +131,7 @@ export function commit(state, input) {
       const title = clean(input.title, 120);
       check(title && isDate(input.date) && (!input.time || isTime(input.time)), 'Revisa el título, la fecha y la hora.');
       const items = without(state, id);
-      items.push({ id, kind: 'event', title, date: input.date, time: input.time || '', note: clean(input.note, 500) });
+      items.push(stamp({ id, kind: 'event', title, date: input.date, time: input.time || '', note: clean(input.note, 500) }));
       return { ...state, items };
     }
     case 'memory': {
@@ -125,7 +144,7 @@ export function commit(state, input) {
       const photo = input.photo || previous?.photo;
       checkPhoto(photo);
       const items = without(state, id);
-      items.push({ id, kind: 'memory', title, date: input.date, note: clean(input.note, 500), photo });
+      items.push(stamp({ id, kind: 'memory', title, date: input.date, note: clean(input.note, 500), photo }));
       return { ...state, items };
     }
     case 'month': {
@@ -136,7 +155,7 @@ export function commit(state, input) {
       const photo = input.photo || previous?.photo;
       checkPhoto(photo);
       const items = without(state, id);
-      items.push({ id, kind: 'month', month: input.month, date: input.date, note: clean(input.note, 500), photo });
+      items.push(stamp({ id, kind: 'month', month: input.month, date: input.date, note: clean(input.note, 500), photo }));
       return { ...state, items };
     }
     case 'quick': {
@@ -146,21 +165,34 @@ export function commit(state, input) {
       const time = input.time ?? Date.now();
       check(isInstant(time), 'Revisa la hora del registro.');
       const items = without(state, id);
-      items.push({ id, kind: 'quick', type: input.type, time, note: clean(input.note, 500) });
+      items.push(stamp({ id, kind: 'quick', type: input.type, time, note: clean(input.note, 500) }));
       return { ...state, items };
     }
-    case 'delete': return { ...state, items: without(state, input.id) };
+    case 'delete': {
+      const current = findItem(state, input.id);
+      if (!current) return state;
+      return { ...state, items: [...without(state, input.id), stamp({ ...current, deleted: true, deletedAt: Date.now() })] };
+    }
     default: fail('Acción desconocida.');
   }
 }
 
 export function summarize(state) {
-  const count = kind => state.items.filter(i => i.kind === kind).length;
+  const count = kind => state.items.filter(i => i.kind === kind && !i.deleted).length;
   return {
     profile: state.profile?.name || null,
     sleep: count('sleep'), wake: count('wake'), weight: count('weight'),
     event: count('event'), memory: count('memory'), month: count('month'), quick: count('quick'),
   };
+}
+// Aplica la versión elegida por la persona al resolver un conflicto de
+// sincronización (record puede ser un item con su id, o el perfil con id 'profile').
+export function applyResolution(state, record) {
+  if (record.id === 'profile') {
+    const { id, kind, ...profile } = record;
+    return { ...state, profile: { ...profile, updatedAt: Date.now() } };
+  }
+  return { ...state, items: [...state.items.filter(i => i.id !== record.id), { ...record, updatedAt: Date.now() }] };
 }
 export function validBackup(value) {
   return value && typeof value === 'object' && Array.isArray(value.items) &&
