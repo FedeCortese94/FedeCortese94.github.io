@@ -24,7 +24,14 @@ function sameContent(a, b) {
 
 // baselineRecords: lista plana (como toRecords) de la última fusión acordada
 // con este mismo compañero. Vacía la primera vez que se sincroniza con él.
-export function merge(localState, remoteState, baselineRecords = []) {
+//
+// hostWins: este iPhone es el que mostró el código QR (el diario central).
+// Solo importa para un id que todavía no tiene "base" (nunca se puso de acuerdo
+// antes sobre ese registro): ahí, en vez de marcarlo como conflicto, gana
+// el lado central. Un conflicto real -el mismo registro, ya sincronizado
+// antes, editado distinto en los dos desde entonces- se sigue marcando
+// igual que siempre, para resolverlo a mano.
+export function merge(localState, remoteState, baselineRecords = [], { hostWins = null } = {}) {
   const byId = new Map();
   for (const r of toRecords(localState)) byId.set(r.id, { local: r });
   for (const r of toRecords(remoteState)) {
@@ -53,6 +60,13 @@ export function merge(localState, remoteState, baselineRecords = []) {
     const remoteChanged = !sameContent(remote, base);
     if (localChanged && !remoteChanged) { merged.push(local); newBaseline.push(local); continue; }
     if (remoteChanged && !localChanged) { merged.push(remote); newBaseline.push(remote); continue; }
+    if (!base && hostWins !== null) {
+      // Primera vez que este id aparece en los dos diarios: no es un
+      // conflicto de edición, es que todavía no se habían conocido. Gana
+      // el diario central (el que mostró el QR), sin marcar nada.
+      const winner = hostWins ? local : remote;
+      merged.push(winner); newBaseline.push(winner); continue;
+    }
     // Los dos cambiaron de forma distinta desde la última vez que coincidieron: conflicto.
     conflicts.push({ id, kind: local.kind ?? remote.kind, local, remote });
     merged.push(local); // de momento se conserva la versión local, hasta que decidas

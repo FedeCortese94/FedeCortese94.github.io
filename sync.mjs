@@ -302,7 +302,7 @@ async function handleRemoteState(roomId, remoteState) {
 
 async function applyMerge(roomId, localState, remoteState) {
   const peer = peers[roomId];
-  const result = merge(localState, remoteState, peer.baseline || []);
+  const result = merge(localState, remoteState, peer.baseline || [], { hostWins: peer.role === 'offerer' });
   await storage.save({ profile: result.profile, items: result.items });
   peer.baseline = result.baseline;
   peer.lastSyncAt = Date.now();

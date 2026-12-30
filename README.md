@@ -38,7 +38,7 @@ Desde **Perfil → Compartir el diario**:
 
 1. En el primer iPhone, toca **Vincular con otro iPhone → Mostrar mi código**.
 2. En el segundo, toca **Vincular con otro iPhone → Escanear su código** y apunta la cámara al código del primero. Solo hace falta hacerlo una vez.
-3. Si alguno de los dos ya tenía su propio diario, se combinan solos de forma automática: se unen todos los registros sin borrar nada.
+3. El iPhone que muestra el código es el diario central: si los dos ya tenían datos propios, en esa primera conexión gana lo que haya en el que mostró el código (sin perder los registros que el otro ya tuviera, que igual se suman).
 
 A partir de ahí, mientras los dos iPhones estén en la misma red Wi‑Fi con la app abierta, los cambios se intercambian solos en cuanto se guardan, sin ningún paso extra. Si no se han visto todavía (o se perdió la conexión), el botón **Sincronizar ahora** fuerza el reintento.
 
