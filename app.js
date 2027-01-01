@@ -22,6 +22,7 @@ let cal=new Date(selected+'T12:00');
 let toastTimer;
 let pendingImport=null;
 let profileModalOpen=false;
+let pairingRoomId=null;
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'})[c]);
 const fmt=(value,options)=>new Intl.DateTimeFormat('es-ES',options).format(new Date(value));
 const clock=value=>fmt(value,{hour:'2-digit',minute:'2-digit'});
@@ -385,7 +386,8 @@ function dispatch(action,value) {
       break;
     }
     case 'pair-host': return run(async()=>{
-      const {qrText}=await sync.startPairingAsHost();
+      const {roomId,qrText}=await sync.startPairingAsHost();
+      pairingRoomId=roomId;
       showQr(qrText);
     });
     case 'pair-scan': startScan();break;
@@ -485,9 +487,18 @@ document.addEventListener('click',e=>{
 });
 settings.addEventListener('click',()=>dispatch('profile'));
 window.addEventListener('hashchange',render);
-modal.addEventListener('close',()=>{profileModalOpen=false;});
+modal.addEventListener('close',()=>{profileModalOpen=false;pairingRoomId=null;});
 sync.on('applied',async()=>{state=await storage.load();render();});
-sync.on('status',()=>{if (profileModalOpen) dispatch('profile');});
+sync.on('status',()=>{
+  if (pairingRoomId && sync.getPeersStatus().some(p=>p.roomId===pairingRoomId&&p.connected)) {
+    pairingRoomId=null;
+    profileModalOpen=false; // el evento 'close' del <dialog> llega con demora; sin esto,
+    modal.close();          // un segundo 'status' casi inmediato (al terminar de combinar)
+    notify('Emparejado y sincronizado con el otro iPhone.'); // podía reabrir Perfil con dispatch('profile') de más abajo.
+    return;
+  }
+  if (profileModalOpen) dispatch('profile');
+});
 sync.on('conflicts',()=>notify('El otro iPhone registró algo distinto en lo mismo: revísalo en Perfil.'));
 sync.on('first-merged',()=>notify('Diarios combinados automáticamente con el otro iPhone.'));
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')sync.resumeSync();});
