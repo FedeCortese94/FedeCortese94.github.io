@@ -119,20 +119,28 @@ export async function resolveConflict(roomId, conflictId, which) {
   pushToConnected();
 }
 
-// Empuja el estado actual a todos los iPhones ya conectados; a los que no
-// lo están, intenta conectar. Así "Sincronizar ahora" también sirve para
-// reenviar cambios hechos después de la primera conexión.
+function requestState(roomId) {
+  const rt = runtime[roomId];
+  if (rt?.connected && rt.channel?.readyState === 'open') {
+    try { rt.channel.send(JSON.stringify({ t: 'request-state' })); } catch {}
+  }
+}
+
+// Empuja el estado actual a todos los iPhones ya conectados y de paso les
+// pide el suyo, para que cada guardado deje los dos diarios iguales (no solo
+// que el otro reciba esto, sino que nosotros recibamos también lo que el
+// otro tenga); a los que no están conectados, intenta conectar.
 export function pushToConnected() {
   for (const roomId of Object.keys(peers)) {
     const rt = runtime[roomId];
-    if (rt?.connected && rt.channel) sendFullState(roomId, rt.channel);
+    if (rt?.connected && rt.channel) { sendFullState(roomId, rt.channel); requestState(roomId); }
   }
 }
 
 export function syncNow() {
   for (const roomId of Object.keys(peers)) {
     const rt = runtime[roomId];
-    if (rt?.connected && rt.channel) sendFullState(roomId, rt.channel);
+    if (rt?.connected && rt.channel) { sendFullState(roomId, rt.channel); requestState(roomId); }
     else attemptConnect(roomId);
   }
 }
@@ -274,14 +282,21 @@ function wireChannel(roomId, pc, channel) {
   channel.addEventListener('error', () => { try { pc.close(); } catch {} });
   channel.addEventListener('message', async e => {
     let msg; try { msg = JSON.parse(e.data); } catch { return; }
+    if (msg.t === 'request-state') { sendFullState(roomId, channel); return; }
     if (msg.t !== 'state') return;
-    if (!incoming || incoming.total !== msg.total) incoming = { parts: new Array(msg.total), received: 0 };
+    // "x" identifica cada envío completo. Sin esto, si un envío se cortaba a
+    // mitad de camino (se cae la conexión con fotos grandes de por medio) y
+    // después se reintentaba con la misma cantidad de partes, nos quedábamos
+    // mezclando pedazos del intento viejo con el nuevo y nunca se terminaba
+    // de armar: parecía "conectado" para siempre pero sin sincronizar.
+    if (!incoming || incoming.xferId !== msg.x) incoming = { xferId: msg.x, parts: new Array(msg.total), received: 0 };
     if (incoming.parts[msg.i] === undefined) incoming.received++;
     incoming.parts[msg.i] = msg.part;
     if (incoming.received === msg.total) {
       const remoteState = JSON.parse(incoming.parts.join(''));
       incoming = null;
-      await handleRemoteState(roomId, remoteState);
+      try { await handleRemoteState(roomId, remoteState); }
+      catch (err) { console.error('JULIAPP: no se pudo aplicar lo recibido', err); }
     }
   });
 }
@@ -290,11 +305,12 @@ async function sendFullState(roomId, channel) {
   const state = await storage.load();
   const payload = JSON.stringify({ profile: state.profile, items: state.items });
   const total = Math.max(1, Math.ceil(payload.length / CHUNK_SIZE));
+  const xferId = crypto.randomUUID();
   for (let i = 0; i < total; i++) {
     if (channel.readyState !== 'open') { markDisconnected(roomId); return; }
     while (channel.bufferedAmount > 1_000_000) await sleep(30);
     try {
-      channel.send(JSON.stringify({ t: 'state', i, total, part: payload.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE) }));
+      channel.send(JSON.stringify({ t: 'state', x: xferId, i, total, part: payload.slice(i * CHUNK_SIZE, (i + 1) * CHUNK_SIZE) }));
     } catch {
       markDisconnected(roomId);
       return;
