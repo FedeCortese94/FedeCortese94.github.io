@@ -27,6 +27,7 @@ dialog{border:1px solid var(--line);border-radius:24px;padding:22px;color:inheri
 .actions.backup{border-top:1px solid var(--line);padding-top:16px;margin-top:20px}
 .chips{display:flex;gap:8px;flex-wrap:wrap;margin-top:14px}.chip{background:#faf6f8;border:1px solid var(--line);border-radius:999px;padding:7px 14px;min-height:0;font-size:.85rem;font-weight:600;display:inline-block}
 .quick-history{margin-top:8px}.quick-history summary{cursor:pointer;list-style:none;font-weight:650;color:var(--plum);padding:10px 0}.quick-history summary::-webkit-details-marker{display:none}.quick-history summary:before{content:'▸ ';color:var(--gold)}.quick-history[open] summary:before{content:'▾ '}.quick-history .row:first-of-type{margin-top:0}
+.growth{margin:14px 0 6px}.growth svg{width:100%;height:92px;display:block;overflow:visible}.growth path{fill:none;stroke:var(--plum);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}.growth circle{fill:var(--gold)}.growth-labels{display:flex;justify-content:space-between;font-size:.77rem;color:var(--muted);margin-top:6px}
 .history-day{margin-top:18px}.history-day:first-child{margin-top:0}.history-day h3{margin-bottom:2px}
 .card.warn{background:#fff6e9;border-color:#f0dcae}
 .qr-wrap{display:grid;place-items:center;margin:14px 0;background:#fff;border-radius:16px;padding:12px}

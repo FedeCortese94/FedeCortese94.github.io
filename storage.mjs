@@ -63,6 +63,11 @@ function weight(value) {
     'Indica el peso en gramos enteros, entre 1 y 100 000.');
   return value;
 }
+function heightMm(value) {
+  check(Number.isFinite(value) && value >= 50 && value <= 2000 && Number.isInteger(value),
+    'Indica la altura en milímetros enteros, entre 50 y 2000.');
+  return value;
+}
 function checkPhoto(photo) {
   check(typeof photo === 'string' && photo.length > 8, 'Selecciona una imagen válida.');
   let bytes;
@@ -125,6 +130,14 @@ export function commit(state, input) {
       items.push(stamp({ id, kind: 'weight', date: input.date, grams: weight(Number(input.grams)), note: clean(input.note, 500) }));
       return { ...state, items };
     }
+    case 'height': {
+      const id = input.id || crypto.randomUUID();
+      if (input.id) check(findItem(state, id)?.kind === 'height', 'Medición no encontrada.');
+      check(isDate(input.date) && input.date <= todayMax(), 'Revisa la fecha de la medición.');
+      const items = without(state, id);
+      items.push(stamp({ id, kind: 'height', date: input.date, mm: heightMm(Number(input.mm)), note: clean(input.note, 500) }));
+      return { ...state, items };
+    }
     case 'event': {
       const id = input.id || crypto.randomUUID();
       if (input.id) check(findItem(state, id)?.kind === 'event', 'Cita no encontrada.');
@@ -181,7 +194,7 @@ export function summarize(state) {
   const count = kind => state.items.filter(i => i.kind === kind && !i.deleted).length;
   return {
     profile: state.profile?.name || null,
-    sleep: count('sleep'), wake: count('wake'), weight: count('weight'),
+    sleep: count('sleep'), wake: count('wake'), weight: count('weight'), height: count('height'),
     event: count('event'), memory: count('memory'), month: count('month'), quick: count('quick'),
   };
 }

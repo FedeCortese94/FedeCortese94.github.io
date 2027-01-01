@@ -5,7 +5,7 @@ import { qrcode } from './vendor/qrcode-encode.mjs';
 
 // Se actualiza a mano junto con "shell" en sw.js, para poder ver a simple
 // vista (en Perfil) si un iPhone se quedó con una versión vieja.
-const BUILD_VERSION = 'v16';
+const BUILD_VERSION = 'v17';
 
 const root=document.querySelector('#root');
 const modal=document.querySelector('#modal');
@@ -30,6 +30,7 @@ const datetime=value=>fmt(value,{weekday:'short',day:'numeric',month:'short',hou
 const niceDay=value=>fmt(value+'T12:00',{day:'numeric',month:'long',year:'numeric'});
 const nowInput=(value=Date.now())=>dayKey(new Date(value))+'T'+clock(value);
 const grams=value=>new Intl.NumberFormat('es-ES').format(value)+' g';
+const cm=mm=>new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(mm/10)+' cm';
 const typeName=type=>type==='night'?'Sueño nocturno':'Siesta';
 const quickLabel={bottle:'🍼 Mamadera',poop:'💩 Popó',pee:'💧 Pipí'};
 const button=(label,action,style='ghost',value)=>'<button type="button" class="'+style+'" data-action="'+action+'"'+(value===undefined?'':' data-value="'+esc(value)+'"')+'>'+label+'</button>';
@@ -150,6 +151,22 @@ function renderPhotos() {
     '<section class="card"><div class="spread"><h2>Recuerdos</h2>'+button('Nuevo recuerdo','memory','primary')+'</div>'+
     (memories.length?'<div class="grid">'+memories.map(i=>tile(i,i.title,niceDay(i.date),'memory',i.id)).join('')+'</div>':'<p class="empty">Añade una foto de cualquier momento que quieras recordar.</p>')+'</section>');
 }
+// Dibuja un gráfico simple de línea con todos los registros (no solo los
+// últimos 5), para ver la tendencia de crecimiento de un vistazo.
+function growthChart(records,value,formatValue) {
+  if (records.length<2) return '';
+  const points=records.map(r=>({t:new Date(r.date+'T12:00').getTime(),v:value(r)})).sort((a,b)=>a.t-b.t);
+  const W=300,H=108,PX=6,PY=14;
+  const x0=points[0].t,x1=points[points.length-1].t;
+  const y0=Math.min(...points.map(p=>p.v)),y1=Math.max(...points.map(p=>p.v));
+  const xAt=t=>x1===x0?W/2:PX+(t-x0)/(x1-x0)*(W-2*PX);
+  const yAt=v=>y1===y0?H/2:H-PY-(v-y0)/(y1-y0)*(H-2*PY);
+  const path=points.map((p,i)=>(i===0?'M':'L')+xAt(p.t).toFixed(1)+','+yAt(p.v).toFixed(1)).join(' ');
+  const dots=points.map(p=>'<circle cx="'+xAt(p.t).toFixed(1)+'" cy="'+yAt(p.v).toFixed(1)+'" r="3"></circle>').join('');
+  return '<div class="growth"><svg viewBox="0 0 '+W+' '+H+'" preserveAspectRatio="none"><path d="'+path+'"></path>'+dots+'</svg>'+
+    '<div class="growth-labels"><span>'+fmt(points[0].t,{day:'numeric',month:'short',year:'numeric'})+' · '+formatValue(points[0].v)+'</span>'+
+    '<span>'+fmt(points[points.length-1].t,{day:'numeric',month:'short',year:'numeric'})+' · '+formatValue(points[points.length-1].v)+'</span></div></div>';
+}
 function renderCalendar() {
   const y=cal.getFullYear();
   const m=cal.getMonth();
@@ -157,13 +174,15 @@ function renderCalendar() {
   const length=new Date(y,m+1,0).getDate();
   const events=list('event').sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
   const weights=list('weight').sort((a,b)=>b.date.localeCompare(a.date));
+  const heights=list('height').sort((a,b)=>b.date.localeCompare(a.date));
   const quicks=list('quick');
   const today=dayKey(new Date());
   const current=events.filter(i=>i.date===selected);
   const currentQuick=quicks.filter(i=>dayKey(new Date(i.time))===selected).sort((a,b)=>b.time-a.time);
   const upcoming=events.filter(i=>i.date>=today && i.date!==selected).slice(0,6);
-  const hasMarks=date=>events.some(e=>e.date===date)||weights.some(w=>w.date===date)||quicks.some(q=>dayKey(new Date(q.time))===date);
+  const hasMarks=date=>events.some(e=>e.date===date)||weights.some(w=>w.date===date)||heights.some(h=>h.date===date)||quicks.some(q=>dayKey(new Date(q.time))===date);
   const weightRow=i=>'<div class="row"><div><h3>'+grams(i.grams)+'</h3><p>'+niceDay(i.date)+'</p>'+(i.note?'<p>'+esc(i.note)+'</p>':'')+'</div>'+button('Editar peso','weight','ghost',i.id)+'</div>';
+  const heightRow=i=>'<div class="row"><div><h3>'+cm(i.mm)+'</h3><p>'+niceDay(i.date)+'</p>'+(i.note?'<p>'+esc(i.note)+'</p>':'')+'</div>'+button('Editar altura','height','ghost',i.id)+'</div>';
   const row=i=>'<div class="row"><div><h3>'+esc(i.title)+'</h3><p>'+niceDay(i.date)+(i.time?' · '+i.time:'')+'</p>'+(i.note?'<p>'+esc(i.note)+'</p>':'')+'</div>'+button('Editar','event','ghost',i.id)+'</div>';
   const quickRow=i=>'<div class="row"><div><h3>'+quickLabel[i.type]+'</h3><p>'+datetime(i.time)+'</p>'+(i.note?'<p>'+esc(i.note)+'</p>':'')+'</div>'+button('Editar','quick-edit','ghost',i.id)+'</div>';
   root.innerHTML='<div class="intro spread"><div><h1>Calendario</h1><p>Citas y planes en familia.</p></div>'+button('Nueva cita','event','primary')+'</div><section class="card"><div class="spread"><h2>'+fmt(cal,{month:'long',year:'numeric'})+'</h2><div>'+button('‹','step','ghost',-1)+' '+button('Hoy','today')+' '+button('›','step','ghost',1)+'</div></div><div class="calendar">'+
@@ -177,8 +196,12 @@ function renderCalendar() {
     :'<p class="empty">Sin citas ni registros para este día.</p>')+'</section>'+
     (upcoming.length?'<section class="card"><h2>Próximas citas</h2>'+upcoming.map(row).join('')+'</section>':'')+
     '<section class="card"><div class="spread"><h2>Historial de peso</h2>'+button('Registrar peso','weight','blue')+'</div>'+
-    (weights.length?weights.map(weightRow).join(''):'<p class="empty">Todavía no hay pesajes registrados.</p>')+
-    (state.profile.birthWeight?'<div class="row"><div><h3>'+grams(state.profile.birthWeight)+'</h3><p>Peso al nacer · '+niceDay(state.profile.birth)+'</p></div></div>':'')+'</section>';
+    growthChart(weights,w=>w.grams,grams)+
+    (weights.length?weights.slice(0,5).map(weightRow).join(''):'<p class="empty">Todavía no hay pesajes registrados.</p>')+
+    (state.profile.birthWeight?'<div class="row"><div><h3>'+grams(state.profile.birthWeight)+'</h3><p>Peso al nacer · '+niceDay(state.profile.birth)+'</p></div></div>':'')+'</section>'+
+    '<section class="card"><div class="spread"><h2>Historial de altura</h2>'+button('Registrar altura','height','blue')+'</div>'+
+    growthChart(heights,h=>h.mm,cm)+
+    (heights.length?heights.slice(0,5).map(heightRow).join(''):'<p class="empty">Todavía no hay mediciones de altura registradas.</p>')+'</section>';
 }
 function open(title,html,save,remove,extra='') {
   content.innerHTML='<div class="spread"><h2 id="modal-title">'+title+'</h2>'+button('Cerrar','close')+'</div>'+
@@ -272,6 +295,7 @@ function describeRecord(r) {
   switch(r.kind) {
     case 'sleep': return typeName(r.type)+' · '+datetime(r.start)+(r.end?' – '+clock(r.end):' (en curso)');
     case 'weight': return grams(r.grams)+' · '+niceDay(r.date);
+    case 'height': return cm(r.mm)+' · '+niceDay(r.date);
     case 'event': return esc(r.title)+' · '+niceDay(r.date);
     case 'memory': return 'Recuerdo: '+esc(r.title);
     case 'month': return 'Foto del mes '+r.month;
@@ -350,7 +374,7 @@ async function handleImportFile(e) {
     pendingImport=parsed;
     open('Restaurar copia de seguridad',
       '<p>Este archivo contiene el perfil de <strong>'+esc(info.profile||'sin definir')+'</strong>, con '+
-      info.sleep+' registros de sueño, '+info.wake+' despertares, '+info.weight+' pesajes, '+
+      info.sleep+' registros de sueño, '+info.wake+' despertares, '+info.weight+' pesajes, '+info.height+' mediciones de altura, '+
       info.event+' citas, '+info.memory+' recuerdos, '+info.month+' fotos del mes y '+info.quick+' registros rápidos (mamadera, popó, pipí).</p>'+
       '<p><strong>Esto reemplazará todo el diario guardado en este iPhone.</strong> Esta acción no se puede deshacer.</p>'+
       '<div class="actions">'+button('Reemplazar y restaurar','confirm-import','danger')+button('Cancelar','close')+'</div>');
@@ -482,6 +506,15 @@ function dispatch(action,value) {
         field('Peso en gramos','grams','number',w.grams,'required min="1" max="100000" step="1" inputmode="numeric" placeholder="4500"')+
         field('Fecha','date','date',w.date||(selected<=today?selected:today),'required max="'+today+'"')+note(w.note),
         data=>({action,id:w.id,grams:Number(data.get('grams')),date:data.get('date'),note:data.get('note')}),w.id);
+      break;
+    }
+    case 'height': {
+      const h=find(value)||{};
+      const today=dayKey(new Date());
+      open(h.id?'Editar altura':'Registrar altura',
+        field('Altura en centímetros','cm','number',h.mm?h.mm/10:'','required min="5" max="200" step="0.1" inputmode="decimal" placeholder="55"')+
+        field('Fecha','date','date',h.date||(selected<=today?selected:today),'required max="'+today+'"')+note(h.note),
+        data=>({action,id:h.id,mm:Math.round(Number(data.get('cm'))*10),date:data.get('date'),note:data.get('note')}),h.id);
       break;
     }
     case 'event': {
