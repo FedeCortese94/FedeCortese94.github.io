@@ -5,3 +5,9 @@ compatibility_date = "2026-12-01"
 [[kv_namespaces]]
 binding = "SIGNAL"
 id = "1ffd9963a67b431c922bca7227b4dcec"
+
+[triggers]
+crons = ["*/15 * * * *"]
+
+[vars]
+VAPID_PUBLIC_KEY = "BLBZ7xxnZsRZhUfnElD5n4MA-H34iB04ygDDJAtrliV45nv_tDJVcFfgAFvebRwSea40VvBii2SseBVyCH3tZtA"

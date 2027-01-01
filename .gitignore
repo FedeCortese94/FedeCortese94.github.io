@@ -6,3 +6,4 @@ datos/
 *.sqlite-shm
 *.sqlite-wal
 juliapp-copia-pc.json
+relay/.dev.vars

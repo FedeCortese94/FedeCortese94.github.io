@@ -5,7 +5,7 @@ import { qrcode } from './vendor/qrcode-encode.mjs';
 
 // Se actualiza a mano junto con "shell" en sw.js, para poder ver a simple
 // vista (en Perfil) si un iPhone se quedó con una versión vieja.
-const BUILD_VERSION = 'v15';
+const BUILD_VERSION = 'v16';
 
 const root=document.querySelector('#root');
 const modal=document.querySelector('#modal');
@@ -53,6 +53,7 @@ async function change(data,message='Guardado en el diario') {
   state=storage.commit(state,data);
   await storage.save(state);
   sync.pushToConnected();
+  sync.refreshReminders();
   render();
   notify(message);
 }
@@ -82,7 +83,7 @@ function renderSleep() {
   const quickCount=type=>todayQuick.filter(q=>q.type===type).length;
   const lastQuickByType=type=>allQuick.find(q=>q.type===type);
   const overlaps=overlappingSleep();
-  root.innerHTML='<div class="intro"><p class="eyebrow">'+fmt(Date.now(),{weekday:'long',day:'numeric',month:'long'})+'</p><h1>El sueño de '+name+'</h1></div><section class="hero card" id="forecast"></section>'
+  root.innerHTML='<div class="intro"><p class="eyebrow">'+fmt(Date.now(),{weekday:'long',day:'numeric',month:'long'})+'</p><h1>El sueño de '+name+'</h1></div>'
    +(overlaps.length?'<section class="card warn"><h2>⚠️ Sueños solapados</h2><p>Dos registros se superponen en el tiempo, puede pasar al combinar el diario con otro iPhone. Revisa el historial reciente y corrige o elimina uno.</p></section>':'')
    +'<section class="card"><div class="spread"><h2>Registro rápido</h2>'+button('Ver historial','quick-history')+'</div><div class="actions">'+button(quickLabel.bottle,'log','ghost','bottle')+button(quickLabel.poop,'log','ghost','poop')+button(quickLabel.pee,'log','ghost','pee')+'</div>'
    +'<div class="chips"><span class="chip stat">🍼 '+quickCount('bottle')+'</span><span class="chip stat">💩 '+quickCount('poop')+'</span><span class="chip stat">💧 '+quickCount('pee')+'</span></div>'
@@ -92,6 +93,7 @@ function renderSleep() {
       const when=dayKey(new Date(last.time))===todayKey?clock(last.time):datetime(last.time);
       return '<p>'+quickLabel[type]+' · '+when+' '+button('Editar','quick-edit','ghost',last.id)+'</p>';
     }).join(''):'<p class="empty">Todavía no hay registros rápidos.</p>')+'</section>'
+   +'<section class="hero card" id="forecast"></section>'
    +'<section class="card"><div class="spread"><h2>Registrar sueño</h2>'+button('Añadir manualmente','manual')+'</div><div class="actions" id="sleep-actions"></div></section>'
    +'<section class="card"><h2>Historial reciente</h2>'+ (recent.length?recent.map(i=>i.kind==='wake'
     ?'<div class="row"><div><h3>Despertó</h3><p>'+datetime(i.time)+'</p></div>'+button('Eliminar','delete','ghost',i.id)+'</div>'
@@ -169,7 +171,10 @@ function renderCalendar() {
     Array.from({length},(_,i)=>{
       const date=dayKey(new Date(y,m,i+1));
       return '<button type="button" data-action="day" data-value="'+date+'" aria-label="'+niceDay(date)+'" aria-pressed="'+(date===selected)+'" class="'+(hasMarks(date)?'has ':'')+(date===today?'today':'')+'">'+(i+1)+'</button>';
-    }).join('')+'</div></section><section class="card"><h2>'+niceDay(selected)+'</h2>'+(current.length||currentQuick.length?current.map(row).join('')+currentQuick.map(quickRow).join(''):'<p class="empty">Sin citas ni registros para este día.</p>')+'</section>'+
+    }).join('')+'</div></section><section class="card"><h2>'+niceDay(selected)+'</h2>'+
+    (current.length||currentQuick.length?current.map(row).join('')+
+      (currentQuick.length?'<details class="quick-history"><summary>Registros rápidos ('+currentQuick.length+')</summary>'+currentQuick.map(quickRow).join('')+'</details>':'')
+    :'<p class="empty">Sin citas ni registros para este día.</p>')+'</section>'+
     (upcoming.length?'<section class="card"><h2>Próximas citas</h2>'+upcoming.map(row).join('')+'</section>':'')+
     '<section class="card"><div class="spread"><h2>Historial de peso</h2>'+button('Registrar peso','weight','blue')+'</div>'+
     (weights.length?weights.map(weightRow).join(''):'<p class="empty">Todavía no hay pesajes registrados.</p>')+
@@ -253,6 +258,12 @@ function syncSection() {
     (peers.length?rows:'<p class="empty">Todavía no está vinculado con otro iPhone.</p>')+
     '<div class="actions">'+button('Vincular con otro iPhone','pair')+(peers.length?button('Sincronizar ahora','sync-now'):'')+
     (conflicts.length?button('Resolver conflictos ('+conflicts.length+')','conflicts','danger'):'')+'</div></div>';
+}
+function remindersSection() {
+  const on=sync.remindersEnabled();
+  return '<div class="actions backup"><h3>Recordatorio de citas</h3>'+
+    '<p class="eyebrow">'+(on?'Activado: avisa 24hs antes de cada cita':'Te avisa 24hs antes de cada cita, aunque JULIAPP esté cerrada')+'</p>'+
+    button(on?'Desactivar':'Activar recordatorio','reminders-toggle',on?'ghost':'blue')+'</div>';
 }
 function describeRecord(r) {
   if (!r) return 'No existe';
@@ -374,6 +385,7 @@ function dispatch(action,value) {
         undefined,
         '<div class="actions backup"><button type="button" class="ghost" data-action="export">Exportar copia de seguridad</button><button type="button" class="ghost" data-action="import">Restaurar copia de seguridad</button></div><input type="file" id="import-file" accept="application/json" hidden>'+
         syncSection()+
+        remindersSection()+
         '<div class="actions backup"><h3>Actualizaciones</h3><p class="eyebrow">Versión instalada: '+BUILD_VERSION+'</p><button type="button" class="ghost" data-action="check-update">Buscar actualización ahora</button></div>');
       content.querySelector('#import-file').onchange=handleImportFile;
       profileModalOpen=true;
@@ -413,6 +425,11 @@ function dispatch(action,value) {
       modal.close();
       render();
       notify('Diario restaurado desde la copia de seguridad');
+    });
+    case 'reminders-toggle': return run(async()=>{
+      if (sync.remindersEnabled()) {await sync.disableReminders();notify('Recordatorio de citas desactivado');}
+      else {await sync.enableReminders();notify('Recordatorio de citas activado');}
+      dispatch('profile');
     });
     case 'check-update': return run(async()=>{
       if (!('serviceWorker' in navigator)) { notify('Este iPhone no admite actualizaciones automáticas.'); return; }

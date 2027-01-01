@@ -43,6 +43,80 @@ const listeners = {};
 export function on(event, handler) { (listeners[event] ??= []).push(handler); }
 function emit(event, payload) { for (const h of listeners[event] || []) h(payload); }
 
+// Recordatorio de citas, 24hs antes, por notificación push. El buzón solo
+// recibe el "cuándo" de cada cita (un id y una fecha/hora) para poder avisar
+// a tiempo; nunca el título, la nota ni el resto del diario. El aviso que
+// llega al iPhone no trae texto (por eso mismo): hay que abrir JULIAPP para
+// ver de qué cita se trata.
+const VAPID_PUBLIC_KEY = 'BLBZ7xxnZsRZhUfnElD5n4MA-H34iB04ygDDJAtrliV45nv_tDJVcFfgAFvebRwSea40VvBii2SseBVyCH3tZtA';
+const REMINDERS_KEY = 'remindersEnabled';
+let remindersEnabledCache = false;
+
+export function remindersEnabled() { return remindersEnabledCache; }
+export function remindersSupported() {
+  return 'serviceWorker' in navigator && 'PushManager' in window && typeof Notification !== 'undefined';
+}
+function urlBase64ToUint8Array(base64) {
+  const padded = base64 + '='.repeat((4 - base64.length % 4) % 4);
+  const raw = atob(padded.replace(/-/g, '+').replace(/_/g, '/'));
+  return Uint8Array.from([...raw].map(c => c.charCodeAt(0)));
+}
+
+export async function enableReminders() {
+  if (!remindersSupported()) throw new Error('Este iPhone no admite recordatorios. Revisa que JULIAPP esté agregada a la pantalla de inicio.');
+  const permission = await Notification.requestPermission();
+  if (permission !== 'granted') throw new Error('No diste permiso para avisos. Podés activarlo luego en Ajustes del iPhone, en Notificaciones.');
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: urlBase64ToUint8Array(VAPID_PUBLIC_KEY) });
+  remindersEnabledCache = true;
+  await storage.putRaw(REMINDERS_KEY, true);
+  await refreshReminders();
+}
+
+export async function disableReminders() {
+  remindersEnabledCache = false;
+  await storage.putRaw(REMINDERS_KEY, false);
+  if (!remindersSupported()) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (sub) {
+      try { await fetch(RELAY + '/push/unsubscribe', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: sub.endpoint }) }); } catch {}
+      await sub.unsubscribe();
+    }
+  } catch {}
+}
+
+function eventMoment(item) {
+  const dt = new Date(item.date + 'T' + (item.time || '09:00') + ':00');
+  return Number.isNaN(dt.getTime()) ? null : dt.getTime();
+}
+
+// Recalcula, a partir de las citas guardadas ahora mismo, a quién avisarle y
+// cuándo, y se lo manda al buzón. Se llama después de guardar o de combinar
+// con el otro iPhone, así cualquier cita nueva, editada o borrada (la haya
+// creado este iPhone o el otro) queda reflejada.
+export async function refreshReminders() {
+  if (!remindersEnabledCache || !remindersSupported()) return;
+  try {
+    const reg = await navigator.serviceWorker.ready;
+    const sub = await reg.pushManager.getSubscription();
+    if (!sub) return;
+    const state = await storage.load();
+    const now = Date.now();
+    const reminders = state.items
+      .filter(i => i.kind === 'event' && !i.deleted)
+      .map(i => ({ id: i.id, at: eventMoment(i) }))
+      .filter(r => r.at !== null && r.at > now)
+      .map(r => ({ id: r.id, remindAt: r.at - 24 * 3600 * 1000 }));
+    await fetch(RELAY + '/push/subscribe', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription: sub.toJSON(), reminders }),
+    });
+  } catch {}
+}
+
 async function relay(method, roomId, slot, body) {
   const url = RELAY + '/r/' + roomId + '/' + slot;
   const res = await fetch(url, body === undefined
@@ -59,6 +133,8 @@ export async function init() {
   deviceId = await storage.getRaw('deviceId');
   if (!deviceId) { deviceId = crypto.randomUUID(); await storage.putRaw('deviceId', deviceId); }
   peers = (await storage.getRaw('peers')) || {};
+  remindersEnabledCache = !!(await storage.getRaw(REMINDERS_KEY));
+  if (remindersEnabledCache) refreshReminders().catch(() => {});
   for (const roomId of Object.keys(peers)) startLoop(roomId);
 }
 
@@ -117,6 +193,7 @@ export async function resolveConflict(roomId, conflictId, which) {
   emit('applied');
   emit('status');
   pushToConnected();
+  refreshReminders().catch(() => {});
 }
 
 function requestState(roomId) {
@@ -338,4 +415,5 @@ async function applyMerge(roomId, localState, remoteState) {
   emit('applied');
   emit('status');
   if (result.conflicts.length) emit('conflicts');
+  refreshReminders().catch(() => {});
 }
