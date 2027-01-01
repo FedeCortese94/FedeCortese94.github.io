@@ -5,7 +5,7 @@ import { qrcode } from './vendor/qrcode-encode.mjs';
 
 // Se actualiza a mano junto con "shell" en sw.js, para poder ver a simple
 // vista (en Perfil) si un iPhone se quedó con una versión vieja.
-const BUILD_VERSION = 'v17';
+const BUILD_VERSION = 'v18';
 
 const root=document.querySelector('#root');
 const modal=document.querySelector('#modal');
@@ -32,7 +32,7 @@ const nowInput=(value=Date.now())=>dayKey(new Date(value))+'T'+clock(value);
 const grams=value=>new Intl.NumberFormat('es-ES').format(value)+' g';
 const cm=mm=>new Intl.NumberFormat('es-ES',{maximumFractionDigits:1}).format(mm/10)+' cm';
 const typeName=type=>type==='night'?'Sueño nocturno':'Siesta';
-const quickLabel={bottle:'🍼 Mamadera',poop:'💩 Popó',pee:'💧 Pipí'};
+const quickLabel={bottle:'🍼 Mema',poop:'💩 Popó',pee:'💧 Pipí'};
 const button=(label,action,style='ghost',value)=>'<button type="button" class="'+style+'" data-action="'+action+'"'+(value===undefined?'':' data-value="'+esc(value)+'"')+'>'+label+'</button>';
 const find=id=>state.items.find(i=>i.id===id && !i.deleted);
 const list=kind=>state.items.filter(i=>i.kind===kind && !i.deleted);
@@ -86,7 +86,7 @@ function renderSleep() {
   const overlaps=overlappingSleep();
   root.innerHTML='<div class="intro"><p class="eyebrow">'+fmt(Date.now(),{weekday:'long',day:'numeric',month:'long'})+'</p><h1>El sueño de '+name+'</h1></div>'
    +(overlaps.length?'<section class="card warn"><h2>⚠️ Sueños solapados</h2><p>Dos registros se superponen en el tiempo, puede pasar al combinar el diario con otro iPhone. Revisa el historial reciente y corrige o elimina uno.</p></section>':'')
-   +'<section class="card"><div class="spread"><h2>Registro rápido</h2>'+button('Ver historial','quick-history')+'</div><div class="actions">'+button(quickLabel.bottle,'log','ghost','bottle')+button(quickLabel.poop,'log','ghost','poop')+button(quickLabel.pee,'log','ghost','pee')+'</div>'
+   +'<section class="card"><div class="spread"><h2>Registro rápido</h2>'+button('Ver historial','quick-history')+'</div><div class="actions quick-log">'+button(quickLabel.bottle,'log','ghost','bottle')+button(quickLabel.poop,'log','ghost','poop')+button(quickLabel.pee,'log','ghost','pee')+'</div>'
    +'<div class="chips"><span class="chip stat">🍼 '+quickCount('bottle')+'</span><span class="chip stat">💩 '+quickCount('poop')+'</span><span class="chip stat">💧 '+quickCount('pee')+'</span></div>'
    +(allQuick.length?['bottle','poop','pee'].map(type=>{
       const last=lastQuickByType(type);
@@ -375,7 +375,7 @@ async function handleImportFile(e) {
     open('Restaurar copia de seguridad',
       '<p>Este archivo contiene el perfil de <strong>'+esc(info.profile||'sin definir')+'</strong>, con '+
       info.sleep+' registros de sueño, '+info.wake+' despertares, '+info.weight+' pesajes, '+info.height+' mediciones de altura, '+
-      info.event+' citas, '+info.memory+' recuerdos, '+info.month+' fotos del mes y '+info.quick+' registros rápidos (mamadera, popó, pipí).</p>'+
+      info.event+' citas, '+info.memory+' recuerdos, '+info.month+' fotos del mes y '+info.quick+' registros rápidos (mema, popó, pipí).</p>'+
       '<p><strong>Esto reemplazará todo el diario guardado en este iPhone.</strong> Esta acción no se puede deshacer.</p>'+
       '<div class="actions">'+button('Reemplazar y restaurar','confirm-import','danger')+button('Cancelar','close')+'</div>');
   } catch (error) {

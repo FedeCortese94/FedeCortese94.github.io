@@ -13,6 +13,8 @@ p,small{color:var(--muted)} p{line-height:1.55}.intro p{margin-top:8px}.intro{ma
 .hero>*{position:relative;z-index:1}.time{font-size:clamp(51px,10vw,83px);letter-spacing:-.06em;line-height:1.05;margin-block:6px;color:var(--plum)}
 .eyebrow{font-weight:700;color:var(--gold);font-size:.77rem;letter-spacing:.07em;text-transform:uppercase}
 .actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:16px}
+.quick-log{flex-wrap:nowrap;gap:6px}.quick-log button{padding-inline:8px;flex:1;white-space:nowrap}
+@media(max-width:360px){.quick-log button{font-size:.92rem}}
 button,input,textarea,select{font:inherit} button{cursor:pointer;border:1px solid transparent;border-radius:12px;padding:10px 15px;min-height:44px;background:var(--pink);color:var(--plum);font-weight:650} button:disabled{opacity:.55;cursor:wait} button.primary{background:var(--plum);color:white} button.ghost{background:white;border-color:var(--line)} button.blue{background:var(--blue)} button.danger{color:#932e4d;background:#fff2f4}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid #8b5a87;outline-offset:3px}
 .tabs{position:fixed;z-index:2;bottom:12px;left:50%;transform:translateX(-50%);background:#fff;border:1px solid var(--line);border-radius:21px;padding:6px;display:flex;justify-content:space-around;box-shadow:0 8px 26px #30263814;max-width:470px}
