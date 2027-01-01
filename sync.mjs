@@ -137,6 +137,17 @@ export function syncNow() {
   }
 }
 
+// Se llama cada vez que la app vuelve a primer plano. En iPhone, al pasar
+// la app a segundo plano (bloquear pantalla, cambiar de app) la conexión
+// WebRTC puede morir sin avisar y los temporizadores se congelan; sin esto,
+// al reabrir JULIAPP podíamos quedarnos creyendo por error que seguíamos
+// conectados, esperando hasta 8 segundos (el próximo tic del temporizador)
+// para darnos cuenta y reintentar.
+export function resumeSync() {
+  for (const roomId of Object.keys(peers)) checkConnection(roomId);
+  syncNow();
+}
+
 // Si el canal se cayó sin avisar (el teléfono se alejó, cambió de red, se
 // bloqueó la pantalla...), lo notamos aquí y dejamos que el bucle de
 // reintento vuelva a conectar, en vez de quedarnos creyendo por error que

@@ -1,7 +1,13 @@
-const shell='juliapp-shell-v12';
+const shell='juliapp-shell-v13';
 const assets=['/','/app.js','/style.css','/sleep.mjs','/storage.mjs','/merge.mjs','/sync.mjs','/vendor/qrcode-encode.mjs','/vendor/jsQR.js','/icon.png','/manifest.webmanifest'];
+// {cache:'reload'} obliga a pedir cada archivo a la red de verdad. Sin esto,
+// un iPhone que ya había abierto la app en los últimos minutos podía recibir
+// de su caché HTTP normal una copia vieja de app.js/sync.mjs al instalar esta
+// nueva versión, aunque la versión del propio sw.js sí se actualizara.
 self.addEventListener('install',event=>{
-  event.waitUntil(caches.open(shell).then(cache=>cache.addAll(assets)).then(()=>self.skipWaiting()));
+  event.waitUntil(caches.open(shell).then(cache=>
+    Promise.all(assets.map(url=>fetch(url,{cache:'reload'}).then(resp=>cache.put(url,resp))))
+  ).then(()=>self.skipWaiting()));
 });
 self.addEventListener('activate',event=>{
   event.waitUntil(caches.keys().then(keys=>Promise.all(keys.filter(key=>key.startsWith('juliapp-shell-')&&key!==shell).map(key=>caches.delete(key)))).then(()=>self.clients.claim()));
@@ -11,6 +17,6 @@ self.addEventListener('fetch',event=>{
   if(event.request.method!=='GET'||url.origin!==location.origin)return;
   if(event.request.mode==='navigate'||assets.includes(url.pathname)){
     event.respondWith(caches.open(shell).then(async cache=>
-      (await cache.match(event.request.mode==='navigate'?'/':url.pathname))||fetch(event.request)));
+      (await cache.match(event.request.mode==='navigate'?'/':url.pathname))||fetch(event.request,{cache:'reload'})));
   }
 });

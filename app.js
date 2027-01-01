@@ -3,6 +3,10 @@ import * as storage from './storage.mjs';
 import * as sync from './sync.mjs';
 import { qrcode } from './vendor/qrcode-encode.mjs';
 
+// Se actualiza a mano junto con "shell" en sw.js, para poder ver a simple
+// vista (en Perfil) si un iPhone se quedó con una versión vieja.
+const BUILD_VERSION = 'v13';
+
 const root=document.querySelector('#root');
 const modal=document.querySelector('#modal');
 const content=document.querySelector('#modal-content');
@@ -369,7 +373,7 @@ function dispatch(action,value) {
         undefined,
         '<div class="actions backup"><button type="button" class="ghost" data-action="export">Exportar copia de seguridad</button><button type="button" class="ghost" data-action="import">Restaurar copia de seguridad</button></div><input type="file" id="import-file" accept="application/json" hidden>'+
         syncSection()+
-        '<div class="actions backup"><h3>Actualizaciones</h3><button type="button" class="ghost" data-action="check-update">Buscar actualización ahora</button></div>');
+        '<div class="actions backup"><h3>Actualizaciones</h3><p class="eyebrow">Versión instalada: '+BUILD_VERSION+'</p><button type="button" class="ghost" data-action="check-update">Buscar actualización ahora</button></div>');
       content.querySelector('#import-file').onchange=handleImportFile;
       profileModalOpen=true;
       break;
@@ -486,6 +490,7 @@ sync.on('applied',async()=>{state=await storage.load();render();});
 sync.on('status',()=>{if (profileModalOpen) dispatch('profile');});
 sync.on('conflicts',()=>notify('El otro iPhone registró algo distinto en lo mismo: revísalo en Perfil.'));
 sync.on('first-merged',()=>notify('Diarios combinados automáticamente con el otro iPhone.'));
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')sync.resumeSync();});
 function unavailable(){
   root.innerHTML='<section class="card"><h1>No se pudo abrir el diario</h1><p>Cierra y vuelve a abrir JULIAPP. Si el problema continúa, revisa que el iPhone tenga espacio de almacenamiento libre.</p></section>';
 }
