@@ -5,7 +5,7 @@ import { qrcode } from './vendor/qrcode-encode.mjs';
 
 // Se actualiza a mano junto con "shell" en sw.js, para poder ver a simple
 // vista (en Perfil) si un iPhone se quedó con una versión vieja.
-const BUILD_VERSION = 'v18';
+const BUILD_VERSION = 'v19';
 
 const root=document.querySelector('#root');
 const modal=document.querySelector('#modal');
@@ -86,7 +86,7 @@ function renderSleep() {
   const overlaps=overlappingSleep();
   root.innerHTML='<div class="intro"><p class="eyebrow">'+fmt(Date.now(),{weekday:'long',day:'numeric',month:'long'})+'</p><h1>El sueño de '+name+'</h1></div>'
    +(overlaps.length?'<section class="card warn"><h2>⚠️ Sueños solapados</h2><p>Dos registros se superponen en el tiempo, puede pasar al combinar el diario con otro iPhone. Revisa el historial reciente y corrige o elimina uno.</p></section>':'')
-   +'<section class="card"><div class="spread"><h2>Registro rápido</h2>'+button('Ver historial','quick-history')+'</div><div class="actions quick-log">'+button(quickLabel.bottle,'log','ghost','bottle')+button(quickLabel.poop,'log','ghost','poop')+button(quickLabel.pee,'log','ghost','pee')+'</div>'
+   +'<section class="card"><div class="spread"><h2>Registro rápido</h2>'+button('Ver historial','quick-history')+'</div><div class="actions">'+button(quickLabel.bottle,'log','ghost','bottle')+button(quickLabel.poop,'log','ghost','poop')+button(quickLabel.pee,'log','ghost','pee')+'</div>'
    +'<div class="chips"><span class="chip stat">🍼 '+quickCount('bottle')+'</span><span class="chip stat">💩 '+quickCount('poop')+'</span><span class="chip stat">💧 '+quickCount('pee')+'</span></div>'
    +(allQuick.length?['bottle','poop','pee'].map(type=>{
       const last=lastQuickByType(type);
