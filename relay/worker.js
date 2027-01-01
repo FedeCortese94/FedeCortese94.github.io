@@ -1,15 +1,24 @@
-// Buzón mínimo para que dos iPhones emparejados se encuentren y abran una
-// conexión WebRTC directa entre ellos. Solo guarda, unos segundos, los
-// mensajes técnicos de conexión (oferta/respuesta WebRTC) de una "sala"
-// identificada por un id aleatorio que solo conocen los dos teléfonos
-// emparejados. Nunca ve ni guarda nada del diario, las fotos ni el perfil:
-// eso viaja siempre directo entre los dos teléfonos por el canal WebRTC.
+// Buzón para que dos iPhones emparejados se encuentren y abran una conexión
+// WebRTC directa entre ellos (sincronización instantánea cuando los dos
+// tienen la app abierta a la vez). Además guarda, por si el otro iPhone
+// está cerrado, un casillero de "mensajes en espera" con una copia cifrada
+// del diario, para que la recoja en cuanto vuelva a abrir la app. La llave
+// de ese cifrado nace en el propio código de emparejamiento y nunca pasa
+// por aquí: este servidor guarda bytes que no puede leer, nunca el diario
+// en claro ni las fotos.
 
 const ROOM_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const SLOTS = new Set(['offer', 'answer']);
 const MAX_BODY = 200000;
 const TTL_SECONDS = 180;
 const TURN_TTL_SECONDS = 3600;
+
+// Casillero de mensajes en espera (copia cifrada del diario, una por cada
+// lado del emparejamiento). Se renueva solo con cada guardado; 60 días de
+// sobra para que el otro iPhone vuelva a abrir la app tarde o temprano.
+const MAIL_SLOTS = new Set(['offerer', 'answerer']);
+const MAIL_TTL_SECONDS = 60 * 60 * 24 * 60;
+const MAX_MAIL_BODY = 24_000_000;
 
 // Recordatorio de citas (24hs antes), por notificación push. Solo guarda lo
 // mínimo para poder avisar a tiempo: el "cuándo" de cada cita (un id al azar
@@ -157,6 +166,27 @@ export default {
     if (url.pathname === '/push/unsubscribe' && request.method === 'POST') {
       try { return await handleUnsubscribe(request, env); }
       catch (e) { return withCors(new Response('push error: ' + e.message, { status: 500 })); }
+    }
+
+    const mailMatch = url.pathname.match(/^\/m\/([^/]+)\/([^/]+)$/);
+    if (mailMatch) {
+      const [, room, slot] = mailMatch;
+      if (!ROOM_RE.test(room) || !MAIL_SLOTS.has(slot)) {
+        return withCors(new Response('bad room or slot', { status: 400 }));
+      }
+      const key = 'mail:' + room + ':' + slot;
+      if (request.method === 'POST') {
+        const body = await request.text();
+        if (!body || body.length > MAX_MAIL_BODY) return withCors(new Response('invalid body', { status: 413 }));
+        await env.SIGNAL.put(key, body, { expirationTtl: MAIL_TTL_SECONDS });
+        return withCors(new Response('ok'));
+      }
+      if (request.method === 'GET') {
+        const value = await env.SIGNAL.get(key);
+        if (value === null) return withCors(new Response('', { status: 404 }));
+        return withCors(new Response(value, { headers: { 'Content-Type': 'application/json' } }));
+      }
+      return withCors(new Response('method not allowed', { status: 405 }));
     }
 
     const match = url.pathname.match(/^\/r\/([^/]+)\/([^/]+)$/);

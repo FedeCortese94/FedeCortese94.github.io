@@ -117,6 +117,77 @@ export async function refreshReminders() {
   } catch {}
 }
 
+// Mensajes en espera: si al guardar algo el otro iPhone tiene la app
+// cerrada, WebRTC no tiene forma de conectar (hacen falta los dos a la vez).
+// Por eso, además del canal directo, cada guardado deja también una copia
+// cifrada en un casillero del buzón, y la app revisa ese casillero en
+// cuanto se abre o vuelve a primer plano, antes de intentar nada más. La
+// llave sale del propio código de emparejamiento (mailKey) y nunca pasa
+// por el buzón: el buzón guarda bytes que no puede leer.
+const roomKeys = new Map();
+function bytesToBase64(bytes) {
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  return btoa(binary);
+}
+function base64ToBytes(b64) {
+  return Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+}
+async function getRoomKey(peer) {
+  if (!peer.mailKey) return null;
+  if (roomKeys.has(peer.roomId)) return roomKeys.get(peer.roomId);
+  const raw = urlBase64ToUint8Array(peer.mailKey);
+  const key = await crypto.subtle.importKey('raw', raw, { name: 'AES-GCM' }, false, ['encrypt', 'decrypt']);
+  roomKeys.set(peer.roomId, key);
+  return key;
+}
+async function encryptForRoom(peer, obj) {
+  const key = await getRoomKey(peer);
+  if (!key) return null;
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = new TextEncoder().encode(JSON.stringify(obj));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, data);
+  return JSON.stringify({ iv: bytesToBase64(iv), ct: bytesToBase64(new Uint8Array(ct)) });
+}
+async function decryptForRoom(peer, payload) {
+  const key = await getRoomKey(peer);
+  if (!key) return null;
+  const { iv, ct } = JSON.parse(payload);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: base64ToBytes(iv) }, key, base64ToBytes(ct));
+  return JSON.parse(new TextDecoder().decode(plain));
+}
+const mySlot = peer => peer.role === 'offerer' ? 'offerer' : 'answerer';
+const peerSlot = peer => peer.role === 'offerer' ? 'answerer' : 'offerer';
+
+async function mailboxPush(roomId) {
+  const peer = peers[roomId];
+  if (!peer || !peer.mailKey) return;
+  try {
+    const state = await storage.load();
+    const body = await encryptForRoom(peer, { profile: state.profile, items: state.items, updatedAt: Date.now() });
+    if (!body) return;
+    await fetch(RELAY + '/m/' + roomId + '/' + mySlot(peer), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body });
+  } catch { /* sin red ahora mismo; se reintenta en el próximo guardado */ }
+}
+
+async function mailboxPull(roomId) {
+  const peer = peers[roomId];
+  if (!peer || !peer.mailKey) return;
+  try {
+    const res = await fetch(RELAY + '/m/' + roomId + '/' + peerSlot(peer));
+    if (!res.ok) return;
+    const body = await res.text();
+    if (!body) return;
+    const remote = await decryptForRoom(peer, body);
+    if (!remote || !Number.isFinite(remote.updatedAt)) return;
+    if (peer.mailboxSeenAt && remote.updatedAt <= peer.mailboxSeenAt) return; // ya lo habíamos aplicado
+    const localState = await storage.load();
+    peer.mailboxSeenAt = remote.updatedAt;
+    await applyMerge(roomId, localState, remote);
+  } catch { /* sin red ahora mismo; se reintenta cuando vuelva a haber */ }
+}
+
 async function relay(method, roomId, slot, body) {
   const url = RELAY + '/r/' + roomId + '/' + slot;
   const res = await fetch(url, body === undefined
@@ -135,7 +206,9 @@ export async function init() {
   peers = (await storage.getRaw('peers')) || {};
   remindersEnabledCache = !!(await storage.getRaw(REMINDERS_KEY));
   if (remindersEnabledCache) refreshReminders().catch(() => {});
-  for (const roomId of Object.keys(peers)) startLoop(roomId);
+  // Antes de intentar nada más, revisa si el otro iPhone dejó cambios
+  // mientras esta app estaba cerrada, y los aplica.
+  for (const roomId of Object.keys(peers)) { await mailboxPull(roomId); startLoop(roomId); }
 }
 
 export function getPeersStatus() {
@@ -149,18 +222,23 @@ export function getPeersStatus() {
 export async function startPairingAsHost() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   const roomId = btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  peers[roomId] = { roomId, role: 'offerer', name: '', lastSyncAt: null, baseline: [], conflicts: [] };
+  // Llave del casillero de mensajes en espera (ver "mailboxPush/mailboxPull"
+  // más abajo): nace acá y viaja solo dentro del código QR, nunca al buzón,
+  // así el buzón guarda bytes que no puede leer ni aunque quisiera.
+  const keyBytes = crypto.getRandomValues(new Uint8Array(32));
+  const mailKey = btoa(String.fromCharCode(...keyBytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  peers[roomId] = { roomId, role: 'offerer', name: '', lastSyncAt: null, baseline: [], conflicts: [], mailKey };
   await savePeers();
   startLoop(roomId);
-  return { roomId, qrText: 'JULIAPP-SYNC-1:' + roomId };
+  return { roomId, qrText: 'JULIAPP-SYNC-1:' + roomId + ':' + mailKey };
 }
 
 export async function pairFromCode(text) {
-  const match = /^JULIAPP-SYNC-1:([A-Za-z0-9_-]{16,64})$/.exec(String(text || '').trim());
+  const match = /^JULIAPP-SYNC-1:([A-Za-z0-9_-]{16,64}):([A-Za-z0-9_-]{32,64})$/.exec(String(text || '').trim());
   if (!match) throw new Error('Ese código no es de JULIAPP. Pide que te muestren el suyo de nuevo.');
-  const roomId = match[1];
+  const [, roomId, mailKey] = match;
   if (peers[roomId]) return; // ya emparejado
-  peers[roomId] = { roomId, role: 'answerer', name: '', lastSyncAt: null, baseline: [], conflicts: [] };
+  peers[roomId] = { roomId, role: 'answerer', name: '', lastSyncAt: null, baseline: [], conflicts: [], mailKey };
   await savePeers();
   startLoop(roomId);
 }
@@ -211,6 +289,7 @@ export function pushToConnected() {
   for (const roomId of Object.keys(peers)) {
     const rt = runtime[roomId];
     if (rt?.connected && rt.channel) { sendFullState(roomId, rt.channel); requestState(roomId); }
+    mailboxPush(roomId);
   }
 }
 
@@ -219,6 +298,8 @@ export function syncNow() {
     const rt = runtime[roomId];
     if (rt?.connected && rt.channel) { sendFullState(roomId, rt.channel); requestState(roomId); }
     else attemptConnect(roomId);
+    mailboxPull(roomId);
+    mailboxPush(roomId);
   }
 }
 

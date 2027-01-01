@@ -41,7 +41,9 @@ Desde **Perfil → Compartir el diario**:
 2. En el segundo, toca **Vincular con otro iPhone → Escanear su código** y apunta la cámara al código del primero. Solo hace falta hacerlo una vez.
 3. El iPhone que muestra el código es el diario central: si los dos ya tenían datos propios, en esa primera conexión gana lo que haya en el que mostró el código (sin perder los registros que el otro ya tuviera, que igual se suman).
 
-A partir de ahí, mientras los dos iPhones estén en la misma red Wi‑Fi con la app abierta, los cambios se intercambian solos en cuanto se guardan, sin ningún paso extra. Si no se han visto todavía (o se perdió la conexión), el botón **Sincronizar ahora** fuerza el reintento.
+A partir de ahí, mientras los dos iPhones tengan la app abierta a la vez, los cambios se intercambian solos en cuanto se guardan, sin ningún paso extra. Si no se han visto todavía (o se perdió la conexión), el botón **Sincronizar ahora** fuerza el reintento.
+
+Lo habitual es que uno guarde algo con el otro iPhone cerrado: para eso, cada guardado deja además una copia cifrada en un casillero de espera, y en cuanto el otro vuelve a abrir JULIAPP lo primero que hace es revisar ese casillero y aplicar lo que encuentre, antes de intentar nada más. La llave de ese cifrado nace del propio código de vinculación y nunca sale de los dos iPhones: el casillero guarda bytes que no puede leer. *(Un emparejamiento hecho antes de esta versión necesita desvincularse y volver a vincularse una vez para tener esta llave.)*
 
 - Si ambos añaden cosas distintas estando separados, al reconectar se quedan las dos.
 - Si los dos editan **lo mismo** de forma distinta, la app no decide por su cuenta: aparece en **Resolver conflictos**, mostrando ambas versiones para elegir.
