@@ -5,7 +5,7 @@ import { qrcode } from './vendor/qrcode-encode.mjs';
 
 // Se actualiza a mano junto con "shell" en sw.js, para poder ver a simple
 // vista (en Perfil) si un iPhone se quedó con una versión vieja.
-const BUILD_VERSION = 'v13';
+const BUILD_VERSION = 'v14';
 
 const root=document.querySelector('#root');
 const modal=document.querySelector('#modal');

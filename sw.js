@@ -1,4 +1,4 @@
-const shell='juliapp-shell-v13';
+const shell='juliapp-shell-v14';
 const assets=['/','/app.js','/style.css','/sleep.mjs','/storage.mjs','/merge.mjs','/sync.mjs','/vendor/qrcode-encode.mjs','/vendor/jsQR.js','/icon.png','/manifest.webmanifest'];
 // {cache:'reload'} obliga a pedir cada archivo a la red de verdad. Sin esto,
 // un iPhone que ya había abierto la app en los últimos minutos podía recibir
